@@ -40,6 +40,20 @@ typedef WORD (WINAPI *querydepth_t)(PVOID);
 typedef LONG (WINAPI *shfoldersubdir_t)(PVOID, int, HANDLE, DWORD, LPCWSTR, PWCHAR);
 typedef LONG (WINAPI *regcreatekeyex_t)(HANDLE, PVOID, DWORD, PVOID, DWORD, PVOID, PVOID, PVOID, PDWORD);
 typedef DWORD (WINAPI *reggetvalue_t)(PVOID, LPCSTR, LPCSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+typedef DWORD (WINAPI *getcurdir_t)(DWORD, PWCHAR);
+typedef VOID (WINAPI *rtlinitunicode_t)(PUNICODE_STRING, PWCHAR);
+typedef BOOL (WINAPI *flsfree_t)(DWORD);
+typedef DWORD (WINAPI *getlongpatha_t)(LPCSTR, LPSTR, DWORD);
+typedef DWORD (WINAPI *getlongpathw_t)(LPCWSTR, PWCHAR, DWORD);
+typedef DWORD (WINAPI *getenvvar_t)(PWCHAR, PVOID, DWORD);
+
+/* Files.o references this for its CloseHandle export, which this test never
+ * exercises. */
+BOOL win32_object_close_handle(HANDLE handle)
+{
+    (void)handle;
+    return TRUE;
+}
 
 static void *lookup(const char *name)
 {
@@ -305,6 +319,146 @@ static void test_registry(void)
     CHECK(!strcmp(buffer, "6.3"));
 }
 
+static void test_current_directory(void)
+{
+    getcurdir_t GetCurrentDirectoryW = lookup("GetCurrentDirectoryW");
+    WCHAR buffer[64];
+    DWORD result;
+
+    CHECK(GetCurrentDirectoryW != NULL);
+    if (!GetCurrentDirectoryW)
+        return;
+
+    /* The emulated directory is "C:\Windows\System32" (19 characters); a
+     * successful call copies the terminated string and returns the length
+     * without the terminator. */
+    memset(buffer, 0, sizeof buffer);
+    result = GetCurrentDirectoryW(64, buffer);
+    CHECK(result == 19);
+    CHECK(wide_equal(buffer, "C:\\Windows\\System32"));
+
+    /* An undersized buffer yields the required size including the null and
+     * copies nothing. */
+    memset(buffer, 0x55, sizeof buffer);
+    result = GetCurrentDirectoryW(19, buffer);
+    CHECK(result == 20);
+    CHECK(buffer[0] == 0x5555);
+}
+
+static void test_unicode_string(void)
+{
+    rtlinitunicode_t RtlInitUnicodeString = lookup("RtlInitUnicodeString");
+    UNICODE_STRING us;
+    WCHAR source[16];
+
+    CHECK(RtlInitUnicodeString != NULL);
+    if (!RtlInitUnicodeString)
+        return;
+
+    /* Length excludes the terminator, MaximumLength includes it. */
+    wide_copy(source, "abcde");
+    memset(&us, 0, sizeof us);
+    RtlInitUnicodeString(&us, source);
+    CHECK(us.Length == 10);
+    CHECK(us.MaximumLength == 12);
+    CHECK(us.Buffer == source);
+
+    memset(&us, 0xaa, sizeof us);
+    RtlInitUnicodeString(&us, NULL);
+    CHECK(us.Length == 0);
+    CHECK(us.MaximumLength == 0);
+    CHECK(us.Buffer == NULL);
+}
+
+static void test_flsfree_invalid_index(void)
+{
+    flsfree_t FlsFree = lookup("FlsFree");
+
+    CHECK(FlsFree != NULL);
+    if (!FlsFree)
+        return;
+
+    /* Indexes outside the slot table must not probe the callback array and
+     * simply fail. The pre-fix implementation dereferenced the callback
+     * table out of bounds here. */
+    CHECK(FlsFree(0xffff0000) == FALSE);
+    CHECK(FlsFree(1024) == FALSE);
+    CHECK(FlsFree(2000) == FALSE);
+}
+
+static void test_long_path_names(void)
+{
+    getlongpatha_t GetLongPathNameA = lookup("GetLongPathNameA");
+    getlongpathw_t GetLongPathNameW = lookup("GetLongPathNameW");
+    char narrow[64];
+    WCHAR wide_in[32];
+    WCHAR wide_out[64];
+    DWORD result;
+
+    CHECK(GetLongPathNameA && GetLongPathNameW);
+    if (!GetLongPathNameA || !GetLongPathNameW)
+        return;
+
+    /* The query-then-allocate idiom: an undersized buffer must report the
+     * required size including the terminator, a fitting buffer copies the
+     * whole terminated string and returns its length without it. The
+     * sample path is 11 characters, 12 with the terminator. */
+    result = GetLongPathNameA("C:\\TEST.TXT", NULL, 0);
+    CHECK(result == 12);
+    memset(narrow, 0x41, sizeof narrow);
+    result = GetLongPathNameA("C:\\TEST.TXT", narrow, 12);
+    CHECK(result == 11);
+    CHECK(!strcmp(narrow, "C:\\TEST.TXT"));
+    CHECK(narrow[11] == 0);
+
+    memset(narrow, 0x41, sizeof narrow);
+    result = GetLongPathNameA("C:\\TEST.TXT", narrow, 11);
+    CHECK(result == 12);
+    CHECK(narrow[0] == 0x41);
+
+    wide_copy(wide_in, "C:\\TEST.TXT");
+    result = GetLongPathNameW(wide_in, NULL, 0);
+    CHECK(result == 12);
+    memset(wide_out, 0, sizeof wide_out);
+    result = GetLongPathNameW(wide_in, wide_out, 12);
+    CHECK(result == 11);
+    CHECK(wide_equal(wide_out, "C:\\TEST.TXT"));
+}
+
+static void test_environment_variable(void)
+{
+    getenvvar_t GetEnvironmentVariableW = lookup("GetEnvironmentVariableW");
+    WCHAR name[48];
+    WCHAR unknown[16];
+    WCHAR buffer[8];
+    DWORD result;
+
+    CHECK(GetEnvironmentVariableW != NULL);
+    if (!GetEnvironmentVariableW)
+        return;
+
+    /* Every known variable is "1": one character, two with terminator.
+     * The one-character buffer must stay untouched, otherwise the write
+     * overflows it - the pre-fix implementation always wrote both
+     * characters regardless of the size. */
+    wide_copy(name, "MP_METASTORE_DISABLE");
+    memset(buffer, 0x51, sizeof buffer);
+    result = GetEnvironmentVariableW(name, buffer, 1);
+    CHECK(result == 2);
+    CHECK(buffer[0] == 0x5151);
+
+    memset(buffer, 0, sizeof buffer);
+    result = GetEnvironmentVariableW(name, buffer, 2);
+    CHECK(result == 1);
+    CHECK(buffer[0] == '1');
+    CHECK(buffer[1] == 0);
+
+    wide_copy(unknown, "NO_SUCH_VARIABLE");
+    memset(buffer, 0, sizeof buffer);
+    result = GetEnvironmentVariableW(unknown, buffer, 8);
+    CHECK(result == 0);
+}
+
 int main(void)
 {
     /* The locale implementation derives its strings from the environment,
@@ -317,6 +471,11 @@ int main(void)
     test_slist();
     test_shell_folder_subdir();
     test_registry();
+    test_current_directory();
+    test_unicode_string();
+    test_flsfree_invalid_index();
+    test_long_path_names();
+    test_environment_variable();
 
     if (fails) {
         printf("win32 api checks failed: %d\n", fails);

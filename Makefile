@@ -120,6 +120,9 @@ $(BUILD_DIR)/x64/tests/win32time: $(patsubst %,$(BUILD_DIR)/x64/%,$(WIN32TIME_OB
 WIN32APIS_OBJECTS = tests/win32apis.o tests/exports_stub.o \
                     peloader/winapi/Locale.o peloader/winapi/Shell32.o \
                     peloader/winapi/Registry.o peloader/winapi/InitializeSListHead.o \
+                    peloader/winapi/Files.o peloader/winapi/Strings.o \
+                    peloader/winapi/TlsAlloc.o peloader/winapi/Paths.o \
+                    peloader/winapi/Environment.o \
                     peloader/winapi/GetLastError.o peloader/threadstate.o \
                     peloader/winstrings.o log/log.o
 
