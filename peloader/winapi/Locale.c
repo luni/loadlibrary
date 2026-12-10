@@ -100,6 +100,8 @@ static void locale_parts(char language[3], char country[3])
         strcpy(country, "US");
 }
 
+/* The NLS string functions count the terminating null in their return
+ * value, both for the required-size query and for a successful copy. */
 static int copy_ascii_wide(const char *value, PWCHAR output, int capacity)
 {
     size_t length = strlen(value);
@@ -114,7 +116,7 @@ static int copy_ascii_wide(const char *value, PWCHAR output, int capacity)
     }
     for (i = 0; i < required; ++i)
         output[i] = (unsigned char)value[i];
-    return (int)length;
+    return (int)required;
 }
 
 static int copy_ascii_narrow(const char *value, LPSTR output, int capacity)
@@ -129,7 +131,7 @@ static int copy_ascii_narrow(const char *value, LPSTR output, int capacity)
         return 0;
     }
     memcpy(output, value, required);
-    return (int)length;
+    return (int)required;
 }
 
 static DWORD WINAPI GetUserGeoID(DWORD geoClass)
@@ -237,7 +239,7 @@ static BOOL WINAPI GetCPInfo(UINT codePage, LPCPINFO lpCPInfo)
     if (!lpCPInfo || !IsValidCodePage(codePage))
         return FALSE;
     memset(lpCPInfo, 0, sizeof *lpCPInfo);
-    lpCPInfo->MaxCharSize = codePage == CP_UTF8 ? 3 : 1;
+    lpCPInfo->MaxCharSize = codePage == CP_UTF8 ? 4 : 1;
     lpCPInfo->DefaultChar[0] = '?';
     return TRUE;
 }
@@ -623,7 +625,7 @@ static int WINAPI GetUserDefaultLocaleName(PWCHAR lpLocaleName,
     if (cchLocaleName == 0)
         return (int)strlen(storage) + 1;
     result = copy_ascii_wide(storage, lpLocaleName, cchLocaleName);
-    return result ? result + 1 : 0;
+    return result;
 }
 
 static BOOL WINAPI AreFileApisANSI(VOID)
