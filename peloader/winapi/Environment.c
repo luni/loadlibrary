@@ -35,26 +35,40 @@ STATIC BOOL WINAPI FreeEnvironmentStringsW(PVOID lpszEnvironmentBlock) {
 }
 
 STATIC DWORD WINAPI GetEnvironmentVariableW(PWCHAR lpName, PVOID lpBuffer, DWORD nSize) {
+    static const WCHAR value_one[] = L"1";
+    static const char *const one_valued_names[] = {
+        "MpAsyncWorkMaxThreads",
+        "MP_FOLDERSCAN_THREAD_COUNT",
+        "MP_PERSISTEDSTORE_DISABLE",
+        "MP_METASTORE_DISABLE",
+    };
     char *AnsiName = CreateAnsiFromWide(lpName);
+    size_t length = 1; /* every known variable is "1" */
+    size_t i;
+    BOOL known = FALSE;
 
     DebugLog("%p [%s], %p, %u", lpName, AnsiName, lpBuffer, nSize);
 
-    memset(lpBuffer, 0, nSize);
+    for (i = 0; i < sizeof one_valued_names / sizeof one_valued_names[0]; i++) {
+        if (!strcmp(AnsiName, one_valued_names[i])) {
+            known = TRUE;
+            break;
+        }
+    }
+    free(AnsiName);
 
-    if (strcmp(AnsiName, "MpAsyncWorkMaxThreads") == 0) {
-        memcpy(lpBuffer, L"1", sizeof(L"1"));
-    } else if (strcmp(AnsiName, "MP_FOLDERSCAN_THREAD_COUNT") == 0) {
-        memcpy(lpBuffer, L"1", sizeof(L"1"));
-    } else if (strcmp(AnsiName, "MP_PERSISTEDSTORE_DISABLE") == 0) {
-        memcpy(lpBuffer, L"1", sizeof(L"1"));
-    } else if (strcmp(AnsiName, "MP_METASTORE_DISABLE") == 0) {
-        memcpy(lpBuffer, L"1", sizeof(L"1"));
-    } else {
+    if (!known) {
         SetLastError(ERROR_ENVVAR_NOT_FOUND);
+        return 0;
     }
 
-    free(AnsiName);
-    return CountWideChars(lpBuffer);
+    /* A successful return excludes the terminator; an undersized buffer
+     * reports the required size including it and stays untouched. The
+     * previous implementation wrote past the end of small buffers. */
+    if (nSize < length + 1)
+        return length + 1;
+    memcpy(lpBuffer, value_one, (length + 1) * sizeof(WCHAR));
+    return length;
 }
 
 // MPENGINE is very fussy about what ExpandEnvironmentStringsW returns.
