@@ -104,6 +104,14 @@ static LPWSTR *WINAPI CommandLineToArgvW(LPCWSTR lpCmdLine, int *pNumArgs)
         *out++ = 0;
     }
 
+    /* Windows never returns an empty vector: with an empty command line
+     * there is still one (empty) argument, since callers unconditionally
+     * read argv[0]. */
+    if (!argc) {
+        argv[argc++] = out;
+        *out++ = 0;
+    }
+
     argv[argc] = NULL;
     *pNumArgs = argc;
     return argv;

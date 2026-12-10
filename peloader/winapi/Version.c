@@ -57,21 +57,23 @@ static DWORD WINAPI RtlGetVersion(PRTL_OSVERSIONINFOEXW lpVersionInformation) {
 }
 
 #define PROCESSOR_ARCHITECTURE_INTEL 0
+#define PROCESSOR_ARCHITECTURE_AMD64 9
 
 static VOID WINAPI GetSystemInfo(LPSYSTEM_INFO lpSystemInfo) {
     DebugLog("%p", lpSystemInfo);
 
+    memset(lpSystemInfo, 0, sizeof *lpSystemInfo);
+#ifdef __x86_64__
+    lpSystemInfo->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
+#else
     lpSystemInfo->wProcessorArchitecture = PROCESSOR_ARCHITECTURE_INTEL;
+#endif
     lpSystemInfo->dwPageSize = 0x1000;
+    lpSystemInfo->dwAllocationGranularity = 0x10000;
 }
 
 static VOID WINAPI GetNativeSystemInfo(LPSYSTEM_INFO lpSystemInfo) {
     return GetSystemInfo(lpSystemInfo);
-}
-
-static DWORD WINAPI GetSystemDefaultLCID(void) {
-    DebugLog("");
-    return 0x0800; // I dunno
 }
 
 static NTSTATUS WINAPI NtQuerySystemInformation(DWORD SystemInformationClass,
@@ -121,7 +123,6 @@ DECLARE_CRT_EXPORT("GetSystemInfo", GetSystemInfo);
 
 DECLARE_CRT_EXPORT("GetNativeSystemInfo", GetNativeSystemInfo);
 
-DECLARE_CRT_EXPORT("GetSystemDefaultLCID", GetSystemDefaultLCID);
 
 DECLARE_CRT_EXPORT("NtQuerySystemInformation", NtQuerySystemInformation);
 

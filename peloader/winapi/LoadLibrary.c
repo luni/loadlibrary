@@ -58,6 +58,7 @@ static HANDLE module_handle_from_ansi(const char *name)
     static const char *native_modules[] = {
         "advapi32.dll", "user32.dll", "ole32.dll", "shell32.dll",
         "winmm.dll", "ws2_32.dll", "rpcrt4.dll", "dsound.dll",
+        "bcrypt.dll", "crypt32.dll", "ucrtbase.dll",
     };
     for (size_t i = 0; i < sizeof(native_modules) / sizeof(native_modules[0]); ++i) {
         if (!strcasecmp(name, native_modules[i]))
@@ -141,11 +142,20 @@ static DWORD copy_module_name_ansi(const struct pe_image *image,
                                    PCHAR lpFilename, DWORD nSize)
 {
     char path[256];
+    size_t length;
+
     snprintf(path, sizeof path, "C:\\qaac-unix\\%s",
              image ? image->name : "qaac.exe");
+    length = strlen(path);
+
+    /* Nothing may be read or written when the caller provides no space. */
+    if (!nSize)
+        return 0;
+    if (!lpFilename)
+        return 0;
+
     strncpy(lpFilename, path, nSize);
-    if (nSize)
-        lpFilename[nSize - 1] = 0;
+    lpFilename[nSize - 1] = 0;
     return strlen(lpFilename);
 }
 

@@ -380,75 +380,38 @@ STATIC INT WINAPI UuidCreate(PBYTE Uuid) {
     return 0;
 }
 
-STATIC INT WINAPI CompareStringOrdinal(PVOID lpString1,
-                                       INT cchCount1,
-                                       PVOID lpString2,
-                                       INT cchCount2,
-                                       BOOL bIgnoreCase)
-{
-    int Result;
-    int Length;
-    PVOID lpt1;
-    PVOID lpt2;
-
-    DebugLog("%p, %d, %p, %d, %d", lpString1,
-                                   cchCount1,
-                                   lpString2,
-                                   cchCount2,
-                                   bIgnoreCase);
-
-    if (cchCount1 == -1)
-        cchCount1 = CountWideChars(lpString1);
-
-    if (cchCount2 == -1)
-        cchCount2 = CountWideChars(lpString2);
-
-    lpt1 = calloc(cchCount1 + 1, 2);
-    lpt2 = calloc(cchCount2 + 1, 2);
-
-    if (!lpt1 || !lpt2) {
-        // "The function returns 0 if it does not succeed."
-        free(lpt1);
-        free(lpt2);
-        return 0;
-    }
-
-    memcpy(lpt1, lpString1, cchCount1 * 2);
-    memcpy(lpt2, lpString2, cchCount2 * 2);
-
-    Result = bIgnoreCase
-        ? wcsicmp(lpt1, lpt2)
-        : wcscmp(lpt1, lpt2);
-
-    free(lpt1);
-    free(lpt2);
-
-    // I am not sure if this logic is correct, I just read the msdn page and
-    // wrote it blindly.
-
-    if (Result < 0)
-        return CSTR_LESS_THAN;
-    if (Result == 0)
-        return CSTR_EQUAL;
-
-    return CSTR_GREATER_THAN;
-}
-
 static BOOL WINAPI ConvertStringSecurityDescriptorToSecurityDescriptorW(PUSHORT StringSecurityDescriptor, DWORD StringSDRevision, PVOID *SecurityDescriptor, PULONG SecurityDescriptorSize)
 {
-    //The SECURITY_DESCRIPTOR struct is not well documented and is a mess to construct. 
+    //The SECURITY_DESCRIPTOR struct is not well documented and is a mess to construct.
     //Could implement the actual conversion but reading React OS source suggests this would be a massive pain.
     //This is just the raw struct data returned from feeding the requested SD string through the same API on a Windows system.
     //S:P(TL;;FRFX;;;S-1-19-512-1536)
-    BYTE psd[52] = {0x01, 0x00, 0x10, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                    0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 
-                    0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x18, 0x00, 0xa9,
-                    0x00, 0x12, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13,
-                    0x00, 0x02, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00};
+    static const BYTE template_descriptor[52] = {
+        0x01, 0x00, 0x10, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+        0x20, 0x00, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x18, 0x00, 0xa9,
+        0x00, 0x12, 0x00, 0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13,
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00};
+    PVOID copy;
 
-    SecurityDescriptor = (PVOID)psd;
+    (void)StringSecurityDescriptor;
+    (void)StringSDRevision;
 
-    DebugLog("%p", SecurityDescriptor);
+    if (!SecurityDescriptor)
+        return FALSE;
+
+    /* The caller owns the result and is expected to release it with
+     * LocalFree; returning a pointer into this frame would dangle. */
+    copy = malloc(sizeof template_descriptor);
+    if (!copy)
+        return FALSE;
+    memcpy(copy, template_descriptor, sizeof template_descriptor);
+
+    *SecurityDescriptor = copy;
+    if (SecurityDescriptorSize)
+        *SecurityDescriptorSize = sizeof template_descriptor;
+
+    DebugLog("%p", copy);
     return TRUE;
 }
 
@@ -469,8 +432,6 @@ DECLARE_CRT_EXPORT("RtlInitUnicodeString", RtlInitUnicodeString);
 DECLARE_CRT_EXPORT("UuidFromStringW", UuidFromStringW);
 
 DECLARE_CRT_EXPORT("UuidCreate", UuidCreate);
-
-DECLARE_CRT_EXPORT("CompareStringOrdinal", CompareStringOrdinal);
 
 DECLARE_CRT_EXPORT("ConvertStringSecurityDescriptorToSecurityDescriptorW", ConvertStringSecurityDescriptorToSecurityDescriptorW);
 

@@ -46,7 +46,7 @@ coverage:
 	+$(MAKE) -C coverage BUILD_DIR=$(abspath $(BUILD_DIR)) all
 debug:
 	$(MAKE) BUILD_DIR=$(BUILD_DIR)/debug BUILD_MODE=debug all
-check: $(BUILD_DIR)/x86/tests/mpengine_layout $(BUILD_DIR)/x64/tests/mpengine_layout $(BUILD_DIR)/x64/tests/hook_x64 $(BUILD_DIR)/x86/tests/map_exports $(BUILD_DIR)/x64/tests/map_exports $(BUILD_DIR)/x86/tests/win32sync $(BUILD_DIR)/x64/tests/win32sync
+check: $(BUILD_DIR)/x86/tests/mpengine_layout $(BUILD_DIR)/x64/tests/mpengine_layout $(BUILD_DIR)/x64/tests/hook_x64 $(BUILD_DIR)/x86/tests/map_exports $(BUILD_DIR)/x64/tests/map_exports $(BUILD_DIR)/x86/tests/win32sync $(BUILD_DIR)/x64/tests/win32sync $(BUILD_DIR)/x86/tests/win32time $(BUILD_DIR)/x64/tests/win32time
 	$(BUILD_DIR)/x86/tests/mpengine_layout
 	$(BUILD_DIR)/x64/tests/mpengine_layout
 	$(BUILD_DIR)/x64/tests/hook_x64
@@ -54,6 +54,8 @@ check: $(BUILD_DIR)/x86/tests/mpengine_layout $(BUILD_DIR)/x64/tests/mpengine_la
 	$(BUILD_DIR)/x64/tests/map_exports
 	$(BUILD_DIR)/x86/tests/win32sync
 	$(BUILD_DIR)/x64/tests/win32sync
+	$(BUILD_DIR)/x86/tests/win32time
+	$(BUILD_DIR)/x64/tests/win32time
 mpclient: $(BUILD_DIR)/x86/mpclient
 mpclient_x64: $(BUILD_DIR)/x64/mpclient_x64
 peloader: $(BUILD_DIR)/x86/libpeloader.a
@@ -76,7 +78,8 @@ $(BUILD_DIR)/x86/tests/mpengine_layout.o $(BUILD_DIR)/x64/tests/mpengine_layout.
 $(BUILD_DIR)/x64/tests/hook_x64.o $(BUILD_DIR)/x86/tests/map_exports.o \
 $(BUILD_DIR)/x64/tests/map_exports.o $(BUILD_DIR)/x86/tests/win32sync.o \
 $(BUILD_DIR)/x64/tests/win32sync.o $(BUILD_DIR)/x86/tests/exports_stub.o \
-$(BUILD_DIR)/x64/tests/exports_stub.o: Makefile
+$(BUILD_DIR)/x64/tests/exports_stub.o $(BUILD_DIR)/x86/tests/win32time.o \
+$(BUILD_DIR)/x64/tests/win32time.o: Makefile
 
 $(BUILD_DIR)/x86/tests/mpengine_layout: $(BUILD_DIR)/x86/tests/mpengine_layout.o
 	$(CC) -m32 -o $@ $^
@@ -99,6 +102,16 @@ $(BUILD_DIR)/x86/tests/win32sync: $(patsubst %,$(BUILD_DIR)/x86/%,$(WIN32SYNC_OB
 	$(CC) -m32 -o $@ $^ $(LDLIBS)
 
 $(BUILD_DIR)/x64/tests/win32sync: $(patsubst %,$(BUILD_DIR)/x64/%,$(WIN32SYNC_OBJECTS))
+	$(CC) -m64 -o $@ $^ $(LDLIBS)
+
+WIN32TIME_OBJECTS = tests/win32time.o tests/exports_stub.o \
+                    peloader/winapi/SystemTime.o peloader/winapi/GetLastError.o \
+                    peloader/threadstate.o log/log.o
+
+$(BUILD_DIR)/x86/tests/win32time: $(patsubst %,$(BUILD_DIR)/x86/%,$(WIN32TIME_OBJECTS))
+	$(CC) -m32 -o $@ $^ $(LDLIBS)
+
+$(BUILD_DIR)/x64/tests/win32time: $(patsubst %,$(BUILD_DIR)/x64/%,$(WIN32TIME_OBJECTS))
 	$(CC) -m64 -o $@ $^ $(LDLIBS)
 
 $(DISASM_OBJECTS): CPPFLAGS += -DHAVE_CONFIG_H -Iintercept/libdisasm
