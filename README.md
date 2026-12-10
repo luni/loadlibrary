@@ -1,13 +1,29 @@
 # Porting Windows Dynamic Link Libraries to Linux
+
+[![CI/CD](https://github.com/luni/loadlibrary/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/luni/loadlibrary/actions/workflows/ci-cd.yml)
+
 ## Introduction
 
 This repository contains a library that allows native Linux programs to load
 and call functions from a Windows DLL.
 
-As a demonstration, I've ported Windows Defender to Linux.
+This fork extends [taviso's original project](https://github.com/taviso/loadlibrary)
+with 64-bit support and the runtime functionality needed by self-contained
+Windows libraries with threads, such as Apple's CoreAudio runtime used by
+[qaac](https://github.com/luni/qaac-linux):
+
+* x86 (32-bit) and x64 (64-bit) PE images.
+* Loading multiple dependent images into one shared address space with
+  cross-image import resolution.
+* pthread-backed threads, events, mutexes, semaphores, SRW locks and
+  condition variables.
+* A real per-thread TEB and thread-local storage on both architectures,
+  including `.tls` template initialization and TLS/FLS callbacks.
+
+As a demonstration, the original client port of Windows Defender is included:
 
 ```
-$ ./mpclient eicar.com
+$ ./build/x86/mpclient eicar.com
 main(): Scanning eicar.com...
 EngineScanCallback(): Scanning input
 EngineScanCallback(): Threat Virus:DOS/EICAR_Test_File identified.
@@ -20,8 +36,6 @@ ndiswrapper. The library will process the relocations and imports, then provide
 a `dlopen`-like API. The code supports debugging with gdb (including symbols),
 basic block coverage collection, and runtime hooking and patching.
 
-![Is such a thing even possible?](https://media.giphy.com/media/2pDSW8QQU6jRe/giphy.gif)
-
 ### What works?
 
 The intention is to allow scalable and efficient fuzzing of self-contained
@@ -33,39 +47,14 @@ decompression libraries, virus scanners, image decoders, and so on.
 * Debugging with gdb (including symbols), breakpoints, stack traces, etc.
 * Runtime hooking and patching.
 * Support for ASAN and Valgrind to detect subtle memory corruption bugs.
+* Win32 threads with per-thread TLS, last-error state and thread exit codes.
+* Events, mutexes, semaphores, SRW locks, condition variables and one-time
+  initialization with correct Windows semantics.
 
 If you need to add support for any external imports, writing stubs is usually
 quick and easy.
 
-### Why?
-
-Distributed, scalable fuzzing on Windows can be challenging and inefficient.
-This is especially true for endpoint security products, which use complex
-interconnected components that span across kernel and user space. This
-often requires spinning up an entire virtualized Windows environment to fuzz
-them or collect coverage data.
-
-This is less of a problem on Linux, and I've found that porting components of
-Windows Antivirus products to Linux is often possible. This allows me to run
-the code I’m testing in minimal containers with very little overhead, and
-easily scale up testing.
-
-This is just personal opinion, but I also think Linux has better tools. `¯\_(ツ)_/¯`
-
-## Windows Defender
-
-MsMpEng is the Malware Protection service that is enabled by default on Windows
-8, 8.1, 10, Windows Server 2016, and so on. Additionally, Microsoft Security
-Essentials, System Centre Endpoint Protection and various other Microsoft
-security products share the same core engine.
-
-The core component of MsMpEng responsible for scanning and analysis is called
-mpengine. Mpengine is a vast and complex attack surface, comprising of handlers
-for dozens of esoteric archive formats, executable packers, full system
-emulators for various architectures and interpreters for various languages. All
-of this code is accessible to remote attackers.
-
-### Building
+## Building
 
 The x64 build depends on submodules (including Zydis's nested dependency):
 
@@ -92,6 +81,38 @@ engine paths resolve correctly. The x86 build uses the original hook library
 and libdisasm; x64 uses Zydis and subhook. `make debug` builds separate
 unoptimized binaries under `build/debug/`. `make clean` removes `build/`.
 
+### Testing
+
+```
+$ make check
+```
+
+This runs the test suite for both architectures: the mpengine header layout
+checks, the x64 hooking engine, the export table consistency checks, and
+host-side tests for the threading/TLS implementation, the synchronization
+primitives and the time conversion APIs. The same sequence runs in CI for
+release and debug builds on every push and pull request.
+
+### Dependencies
+
+*The x86 client needs 32-bit development libraries; use the `.i686`, `:i386`,
+or `-i386` variants where indicated.*
+
+| Fedora / RedHat       | Ubuntu / Debian                     | Comment                                                                  |
+| --------------------- | ----------------------------------- |:------------------------------------------------------------------------ |
+| `gcc`, `gcc-c++`, `make` | `build-essential`                 | C/C++ compilers and Make.                                                |
+| `git`                 | `git`                               | Fetches the x64 submodules.                                              |
+| `glibc-devel.i686`    | `libc6-dev-i386`                    | 32-bit C headers.                                                        |
+| `libgcc.i686`         | `gcc-multilib`                      | 32-bit C compiler support.                                               |
+| `cmake`               | `cmake`                             | Builds the x64 hook dependencies.                                        |
+| `cabextract`          | `cabextract`                        | Used to extract definitions.                                             |
+
+To install the client dependencies on Ubuntu:
+
+```
+sudo apt install build-essential git gcc-multilib cmake cabextract
+```
+
 To build the x86 and x64 coverage tools and the corpus distillation utility,
 unpack an Intel Pin kit into `coverage/`, install the extra dependencies listed
 in the [coverage README](coverage/README.md#dependencies), and run this from the
@@ -105,32 +126,56 @@ The tools are placed under `build/x86/coverage/` and `build/x64/coverage/`;
 `build/coverage/coverage_parse_min` is shared by both. See the
 [coverage README](coverage/README.md) for usage.
 
+## Using the loader
 
-### Dependencies
+The core API is small. `pe_load_library()` maps one PE image into memory,
+`link_pe_images()` processes relocations and imports for an array of images
+at once - resolving cross-image imports within the set - and `get_export()`
+resolves entry points:
 
-*The x86 client needs 32-bit development libraries; use the `.i686`, `:i386`,
-or `-i386` variants where indicated.*
+```c
+struct pe_image images[] = {
+    { .name = "CoreAudioToolbox.dll" },
+    { .name = "CoreFoundation.dll" },
+};
 
-| Fedora / RedHat       | Ubuntu / Debian                     | Comment                                    |
-| --------------------- | ----------------------------------- |:------------------------------------------ |
-| `gcc`, `gcc-c++`, `make` | `build-essential`                 | C/C++ compilers and Make.                  |
-| `git`                 | `git`                               | Fetches the x64 submodules.                |
-| `glibc-devel.i686`    | `libc6-dev:i386` / `libc6-dev-i386` | 32-bit C headers; name varies by version.  |
-| `libgcc.i686`         | `gcc-multilib`                      | 32-bit C compiler support.                 |
-| `cmake`               | `cmake`                             | Builds the x64 hook dependencies.          |
-| `readline-devel.i686` | `libreadline-dev:i386`              | Optional, used in mpscript.                |
-| `cabextract`          | `cabextract`                        | Used to extract definitions.               |
+for (size_t i = 0; i < ARRAY_SIZE(images); i++)
+    pe_load_library(images[i].name, &images[i].image, &images[i].size);
 
-To install the client dependencies on Ubuntu:
-
+link_pe_images(images, ARRAY_SIZE(images));
 ```
-sudo apt install build-essential git gcc-multilib cmake cabextract
-```
+
+Because the images are linked as a set, the modules can import from each
+other exactly like they would under the Windows loader. Module-qualified
+resolution (`get_export_ex`, `GetModuleHandle`/`GetProcAddress` from inside
+the guest) uses the image base name.
+
+Threads created by the guest through `CreateThread()` are real pthreads with
+their own Windows thread environment block. This works because glibc and
+Windows use opposite segment registers for thread state on both
+architectures: the emulated TEB is installed in fs on x86 and in gs on x64,
+both unused by the host. Each thread gets its own exception list, TLS slots,
+static `.tls` template copies and last-error value, and TLS/FLS callbacks run
+at thread attach and detach.
+
+## Windows Defender
+
+MsMpEng is the Malware Protection service that is enabled by default on Windows
+8, 8.1, 10, Windows Server 2016, and so on. Additionally, Microsoft Security
+Essentials, System Centre Endpoint Protection and various other Microsoft
+security products share the same core engine.
+
+The core component of MsMpEng responsible for scanning and analysis is called
+mpengine. Mpengine is a vast and complex attack surface, comprising of handlers
+for dozens of esoteric archive formats, executable packers, full system
+emulators for various architectures and interpreters for various languages. All
+of this code is accessible to remote attackers.
 
 The x64 client loads `engine/x64/mpengine.dll`; put the corresponding 64-bit engine
 and definitions in `engine/x64/`.
 
-You will need to download the 32 (and 64) bit antimalware update file from this page:
+You will need to download the 32 (and 64) bit antimalware update file from this
+page:
 
 * https://www.microsoft.com/security/portal/definitions/adl.aspx#manual
 
@@ -187,8 +232,6 @@ before filenames; use `--` before a filename that starts with `-`.
 $ ./build/x64/mpclient_x64 --enable-pua suspicious.exe
 ```
 
-There are some other sample tools, `mpstreamfuzz` and `mpscript`.
-
 ### Debugging
 
 If you want to debug a crash, single step through a routine or set breakpoints,
@@ -224,7 +267,7 @@ main(): GDB: add-symbol-file symbols_19009.o 0
 
 Program received signal SIGTRAP, Trace/breakpoint trap.
 0x0804d213 in main (argc=1, argv=0xffffcc64, envp=0xffffcc6c) at mpclient.c:156
-156	        __debugbreak();
+156             __debugbreak();
 (gdb)
 ```
 
@@ -235,12 +278,12 @@ If you enter the commands it shows into gdb, you will have symbols available.
 ```
 (gdb) add-symbol-file engine/mpengine.dll 0xf6af4008+0x1000
 add symbol table from file "engine/mpengine.dll" at
-	.text_addr = 0xf6af5008
+        .text_addr = 0xf6af5008
 Reading symbols from engine/mpengine.dll...done.
 (gdb) shell bash genmapsym.sh 0xf6af4008+0x1000 symbols_19009.o < mpengine.map
 (gdb) add-symbol-file symbols_19009.o 0
 add symbol table from file "symbols_19009.o" at
-	.text_addr = 0x0
+        .text_addr = 0x0
 Reading symbols from symbols_19009.o...done.
 (gdb) p as3_parsemetadata_swf_vars_t
 $1 = {void (void)} 0xf6feb842 <as3_parsemetadata_swf_vars_t>
@@ -279,9 +322,9 @@ Breakpoint 1, 0xf6feb8da in as3_parsemethodinfo_swf_vars_t ()
 #9  0xf6d75e72 in UfsCmdBase__ExecuteCmd__lambda_c80a88e180c1f4524a759d69aa15f87e____lambda_c80a88e180c1f4524a759d69aa15f87e__ ()
 Backtrace stopped: previous frame inner to this frame (corrupt stack?)
 (gdb) x/3i $pc
-=> 0xf6feb8da <as3_parsemethodinfo_swf_vars_t+7>:	lea    ebx,[edx+0x1c]
-   0xf6feb8dd <as3_parsemethodinfo_swf_vars_t+10>:	push   esi
-   0xf6feb8de <as3_parsemethodinfo_swf_vars_t+11>:	mov    edx,ebx
+=> 0xf6feb8da <as3_parsemethodinfo_swf_vars_t+7>:       lea    ebx,[edx+0x1c]
+   0xf6feb8dd <as3_parsemethodinfo_swf_vars_t+10>:      push   esi
+   0xf6feb8de <as3_parsemethodinfo_swf_vars_t+11>:      mov    edx,ebx
 ```
 
 ## What about Wine and Winelib?
@@ -294,12 +337,6 @@ native Linux code to load simple Windows DLLs.
 
 The closest analogy would be ndiswrapper but for userspace.
 
-## Further Examples
-
-* [avscript](https://github.com/taviso/avscript) - Loading another antivirus engine, demonstrates hooking and patching.
-* [BDClient](https://github.com/cube0x8/BDClient) - Loading the self-contained Bitdefender Total Security Threat Scanner, demonstrates granular custom instrumentation and harnessing.
-
 ## License
 
 GPL2
-
