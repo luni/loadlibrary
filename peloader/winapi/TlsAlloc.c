@@ -54,12 +54,13 @@ STATIC PVOID WINAPI TlsGetValue(DWORD dwTlsIndex) {
 STATIC BOOL WINAPI TlsFree(DWORD dwTlsIndex) {
     uintptr_t *slots = win32_tls_slots();
 
-    if (dwTlsIndex < WIN32_TLS_SLOT_COUNT) {
-        slots[dwTlsIndex] = (uintptr_t) NULL;
-        return TRUE;
-    }
+    /* Windows fails the call when the index was never allocated, and
+     * recycled indexes must become available for the next TlsAlloc. */
+    if (!win32_tls_free_index(dwTlsIndex))
+        return FALSE;
 
-    return FALSE;
+    slots[dwTlsIndex] = (uintptr_t) NULL;
+    return TRUE;
 }
 
 static DWORD WINAPI FlsAlloc(PVOID lpCallback) {
@@ -96,9 +97,11 @@ static BOOL WINAPI FlsFree(DWORD dwFlsIndex) {
     DebugLog("%#x", dwFlsIndex);
 
     /* The index comes straight from the caller; probe the callback table
-     * only when it is in range. */
+     * only when it is in range. The callback registration must be dropped
+     * as well or a recycled index would inherit it. */
     if (dwFlsIndex < WIN32_TLS_SLOT_COUNT && FlsCallbacks[dwFlsIndex]) {
         FlsCallbacks[dwFlsIndex]((PVOID) (TlsGetValue(dwFlsIndex)));
+        FlsCallbacks[dwFlsIndex] = NULL;
     }
 
     return TlsFree(dwFlsIndex);

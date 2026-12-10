@@ -1121,6 +1121,9 @@ void *get_export_address(const char *name);
 int link_pe_images(struct pe_image *pe_image, unsigned short n);
 /* Returns loader-owned metadata for the linked image containing address. */
 const struct pe_image *pe_find_image_by_address(const void *address);
+/* Run the entry point of every linked DLL with DLL_THREAD_ATTACH or
+ * DLL_THREAD_DETACH for the calling thread. */
+void pe_dll_thread_notify(DWORD reason);
 const struct pe_image *pe_find_image_by_name(const char *name);
 const struct pe_image *pe_find_image_by_base(const void *base);
 bool pe_unload_library(struct pe_image pe);
