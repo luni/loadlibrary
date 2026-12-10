@@ -351,8 +351,16 @@ STATIC BOOL WINAPI GetStringTypeExW(DWORD locale, DWORD dwInfoType, PUSHORT lpSr
 
 STATIC VOID WINAPI RtlInitUnicodeString(PUNICODE_STRING DestinationString, PWCHAR SourceString)
 {
-    DestinationString->Length = CountWideChars(SourceString) * 2;
-    DestinationString->MaximumLength = DestinationString->Length;
+    /* MaximumLength spans the terminator as well, Length does not; with
+     * a NULL source everything stays zero. */
+    if (!SourceString) {
+        DestinationString->Length = 0;
+        DestinationString->MaximumLength = 0;
+        DestinationString->Buffer = NULL;
+        return;
+    }
+    DestinationString->Length = CountWideChars(SourceString) * sizeof(WCHAR);
+    DestinationString->MaximumLength = DestinationString->Length + sizeof(WCHAR);
     DestinationString->Buffer = SourceString;
 }
 
