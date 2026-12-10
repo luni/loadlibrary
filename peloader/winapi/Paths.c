@@ -44,7 +44,7 @@ DWORD WINAPI GetTempPathW(DWORD nBufferLength, PVOID lpBuffer) {
 }
 
 DWORD WINAPI GetLogicalDrives(void) {
-    DebugLog("");
+    DebugLog("called");
 
     return 1 << 2;
 }

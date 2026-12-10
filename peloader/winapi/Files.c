@@ -174,7 +174,7 @@ static DWORD WINAPI
 SetFilePointer(HANDLE hFile, LONG liDistanceToMove, LONG *lpDistanceToMoveHigh, DWORD dwMoveMethod) {
     int result;
 
-    DebugLog("%p, %llu, %p, %u", hFile, liDistanceToMove, lpDistanceToMoveHigh, dwMoveMethod);
+    DebugLog("%p, %d, %p, %u", hFile, liDistanceToMove, lpDistanceToMoveHigh, dwMoveMethod);
 
     result = fseek(hFile, liDistanceToMove, dwMoveMethod);
 
@@ -256,7 +256,7 @@ static BOOL WINAPI GetFileSizeEx(HANDLE hFile, uint64_t *lpFileSize) {
 
     fseek(hFile, curpos, SEEK_SET);
 
-    DebugLog("%p, %p => %llu", hFile, lpFileSize, *lpFileSize);
+    DebugLog("%p, %p => %llu", hFile, lpFileSize, (unsigned long long)*lpFileSize);
 
 
     return TRUE;
@@ -328,7 +328,7 @@ static BOOL WINAPI FindClose(HANDLE hFindFile) {
 
 static DWORD WINAPI GetCurrentDirectoryW(DWORD BufferLength, LPWSTR Buffer) 
 {
-    DebugLog("");
+    DebugLog("called");
     Buffer = L"C:\\Windows\\System32";
     return wcslen(Buffer);
 }
@@ -340,7 +340,7 @@ static DWORD WINAPI NtOpenSymbolicLinkObject(PHANDLE LinkHandle, DWORD DesiredAc
 }
 
 static NTSTATUS WINAPI NtQuerySymbolicLinkObject(HANDLE LinkHandle, PUNICODE_STRING LinkTarget, PULONG ReturnedLength) {
-    DebugLog("");
+    DebugLog("called");
     return STATUS_SUCCESS;
 }
 
@@ -357,7 +357,7 @@ static BOOL WINAPI DeviceIoControl(
         DWORD nOutBufferSize,
         PDWORD lpBytesReturned,
         PVOID lpOverlapped) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 
@@ -367,7 +367,7 @@ static NTSTATUS WINAPI NtQueryVolumeInformationFile(
         PVOID FsInformation,
         ULONG Length,
         DWORD FsInformationClass) {
-    DebugLog("");
+    DebugLog("called");
     return 1;
 }
 
@@ -376,12 +376,12 @@ static DWORD WINAPI GetFullPathNameW(
         DWORD nBufferLength,
         PWCHAR lpBuffer,
         PWCHAR *lpFilePart) {
-    DebugLog("");
+    DebugLog("called");
     return 0;
 }
 
 static BOOL WINAPI SetEndOfFile(HANDLE hFile) {
-    DebugLog("");
+    DebugLog("called");
     return ftruncate(fileno(hFile), ftell(hFile)) != -1;
 }
 
@@ -392,12 +392,12 @@ static DWORD WINAPI GetFileVersionInfoSizeExW(DWORD dwFlags, PWCHAR lptstrFilena
 
 static BOOL WINAPI
 GetFileVersionInfoExW(DWORD dwFlags, PWCHAR lptstrFilename, DWORD dwHandle, DWORD dwLen, PVOID lpData) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 
 static BOOL WINAPI VerQueryValueW(PVOID pBlock, PWCHAR lpSubBlock, PVOID *lplpBuffer, PDWORD puLen) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 

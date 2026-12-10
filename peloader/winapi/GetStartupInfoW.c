@@ -51,12 +51,12 @@ STATIC void WINAPI GetStartupInfoW(LPSTARTUPINFO lpStartupInfo) {
 }
 
 STATIC PVOID WINAPI GetCommandLineA(void) {
-    DebugLog("");
+    DebugLog("called");
     return "totallylegit.exe notfake very real";
 }
 
 STATIC PVOID WINAPI GetCommandLineW(void) {
-    DebugLog("");
+    DebugLog("called");
     return L"totallylegit.exe notfake very real";
 }
 

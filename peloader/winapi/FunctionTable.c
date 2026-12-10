@@ -14,7 +14,7 @@
 STATIC WINAPI BOOLEAN RtlAddFunctionTable(PVOID FunctionTable,
                                           DWORD EntryCount,
                                           DWORD64 BaseAddress) {
-    DebugLog("%p %hhx %p", FunctionTable, EntryCount, BaseAddress);
+    DebugLog("%p %x %#llx", FunctionTable, EntryCount, (unsigned long long)BaseAddress);
     return true;
 }
 

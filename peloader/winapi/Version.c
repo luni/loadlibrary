@@ -80,14 +80,14 @@ static NTSTATUS WINAPI NtQuerySystemInformation(DWORD SystemInformationClass,
                                                 PVOID SystemInformation,
                                                 ULONG SystemInformationLength,
                                                 PULONG ReturnLength) {
-    DebugLog("");
+    DebugLog("called");
     return -1;
 }
 
 static BOOL WINAPI GetComputerNameExW(DWORD NameType,
                                       PWCHAR lpBuffer,
                                       PDWORD lpnSize) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 
@@ -97,18 +97,18 @@ static BOOL WINAPI GetProductInfo(DWORD dwOSMajorVersion,
                                   DWORD dwSpMinorVersion,
                                   PDWORD pdwReturnedProductType) {
     // TODO: reformat all the debuglog
-    DebugLog("");
+    DebugLog("called");
     *pdwReturnedProductType = 6;
     return TRUE;
 }
 
 static DWORD WINAPI GetVersion(void) {
-    DebugLog("");
+    DebugLog("called");
     return 0x80000000;
 }
 
 static DWORD WINAPI GetVersionExA(PRTL_OSVERSIONINFOEXW lpVersionInformation) {
-    DebugLog("");
+    DebugLog("called");
     return TRUE;
 }
 

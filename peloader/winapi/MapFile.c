@@ -81,7 +81,7 @@ STATIC PVOID WINAPI MapViewOfFile(HANDLE hFileMappingObject,
                                   DWORD dwFileOffsetHigh,
                                   DWORD dwFileOffsetLow,
                                   SIZE_T dwNumberOfBytesToMap) {
-    DebugLog("%p, %#x, %#x, %#x, %#x", hFileMappingObject, dwDesiredAccess, dwFileOffsetHigh, dwFileOffsetLow, dwNumberOfBytesToMap);
+    DebugLog("%p, %#x, %#x, %#x, %#zx", hFileMappingObject, dwDesiredAccess, dwFileOffsetHigh, dwFileOffsetLow, dwNumberOfBytesToMap);
     union long_int64 file_offset;
     file_offset.high = dwFileOffsetHigh;
     file_offset.low = dwFileOffsetLow;

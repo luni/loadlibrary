@@ -47,7 +47,7 @@ STATIC WINAPI BOOL QueryInformationJobObject(
   DWORD              cbJobObjectInformationLength,
   LPDWORD            lpReturnLength
 ){
-  DebugLog("%d %d", hJob, JobObjectInformationClass);
+  DebugLog("%p %d", hJob, JobObjectInformationClass);
   if ( JobObjectInformationClass == 9) {
     PJOBOBJECT_EXTENDED_LIMIT_INFORMATION info = (PJOBOBJECT_EXTENDED_LIMIT_INFORMATION)lpJobObjectInformation;
 

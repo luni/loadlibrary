@@ -58,7 +58,7 @@ STATIC DWORD WINAPI EventSetInformation(QWORD RegHandle,
                                         PVOID EventInformation,
                                         ULONG InformationLength)
 {
-    DebugLog("");
+    DebugLog("called");
     return STATUS_SUCCESS;
 }
 

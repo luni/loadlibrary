@@ -14,12 +14,12 @@
 #include "winstrings.h"
 
 void WINAPI RtlAcquirePebLock(void) {
-    DebugLog("");
+    DebugLog("called");
     return;
 }
 
 void WINAPI RtlReleasePebLock(void) {
-    DebugLog("");
+    DebugLog("called");
     return;
 }
 
@@ -34,18 +34,18 @@ NTSTATUS WINAPI EtwRegister(PVOID ProviderId,
                             PVOID CallbackContext,
                             PQWORD RegHandle)
 {
-    DebugLog("");
+    DebugLog("called");
     *RegHandle = 'ETW';
     return 0;
 }
 
 NTSTATUS WINAPI EtwUnregister(QWORD RegHandle) {
-    DebugLog("");
+    DebugLog("called");
     return 0;
 }
 
 ULONG WINAPI EtwEventWrite(HANDLE RegHAndle, PVOID EventDescriptor, ULONG UserDataCount, PVOID UserData, PVOID a5) {
-    DebugLog("");
+    DebugLog("called");
     return 0;
 }
 

@@ -23,7 +23,7 @@ extern void WINAPI SetLastError(DWORD dwErrCode);
 
 static LONG WINAPI GetCurrentPackageId(uint32_t bufferLength, BYTE buffer)
 {
-    DebugLog("");
+    DebugLog("called");
     return 15700L; // APPMODEL_ERROR_NO_PACKAGE
 }
 

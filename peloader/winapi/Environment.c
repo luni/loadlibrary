@@ -23,7 +23,7 @@ WCHAR EnvironmentStrings[] =
         L"ALLUSERSAPPDATA=AllUsersAppdata\0";
 
 STATIC PVOID WINAPI GetEnvironmentStringsW(void) {
-    DebugLog("");
+    DebugLog("called");
 
     return EnvironmentStrings;
 }

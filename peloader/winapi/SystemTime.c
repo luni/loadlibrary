@@ -303,7 +303,7 @@ STATIC BOOL WINAPI
 GetProcessTimes(HANDLE hProcess, PFILETIME lpCreationTime, PFILETIME lpExitTime, PFILETIME lpKernelTime,
                 PFILETIME lpUserTime) {
     SetLastError(0);
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 

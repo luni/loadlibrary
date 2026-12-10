@@ -20,7 +20,7 @@
 #include "winstrings.h"
 
 static BOOL WINAPI IsDebuggerPresent() {
-    DebugLog("");
+    DebugLog("called");
     return false;
 }
 

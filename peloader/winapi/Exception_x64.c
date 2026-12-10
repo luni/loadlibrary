@@ -168,7 +168,7 @@ STATIC WINAPI
 PRUNTIME_FUNCTION RtlLookupFunctionTable(DWORD64 ControlPc,
                                          PDWORD64 ImageBase,
                                          PULONG Length) {
-    DebugLog("");
+    DebugLog("called");
     ULONG Size;
 
     PVOID Table = NULL;
@@ -267,7 +267,7 @@ STATIC WINAPI
 PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 ControlPc,
                                          PDWORD64 ImageBase,
                                          PUNWIND_HISTORY_TABLE HistoryTable) {
-    DebugLog("%p, %p", ControlPc, ImageBase);
+    DebugLog("%#llx, %p", (unsigned long long)ControlPc, ImageBase);
     PRUNTIME_FUNCTION FunctionTable, PDataFunctionEntry;
     BOOL PeloaderFunctionEntryFound;
     ULONG TableLength;
@@ -331,7 +331,7 @@ ULONG64 GetEstablisherFrame(
         PUNWIND_INFO UnwindInfo,
         ULONG_PTR CodeOffset) {
 
-    DebugLog("");
+    DebugLog("called");
 
     ULONG i;
 
@@ -510,7 +510,7 @@ PEXCEPTION_ROUTINE RtlVirtualUnwind(
     BYTE Reg;
     PULONG LanguageHandler;
 
-    DebugLog("");
+    DebugLog("called");
 
     // peloader functions do not have an handler
     if (FunctionEntry->UnwindData == RTL_EXECUTE_HANDLER_FOR_EXCEPTION ||
@@ -677,7 +677,7 @@ RtlExecuteHandlerForException(PEXCEPTION_RECORD pFunction,
                               PVOID EstablisherFrame,
                               PCONTEXT lpContext,
                               PDISPATCHER_CONTEXT lpDispatcherContext) {
-    DebugLog("");
+    DebugLog("called");
     EXCEPTION_DISPOSITION ExceptionDisposition;
     // Store the return address in the CONTEXT structure (useful during the unwinding)
     PCONTEXT pContext = MSContextPtrs[RTL_EXECUTE_HANDLER_FOR_EXCEPTION];

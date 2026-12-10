@@ -95,7 +95,7 @@ STATIC WINAPI void RtlUnwind(PEXCEPTION_FRAME TargetFrame, PVOID TargetIp, PEXCE
         // Call all handlers before the TargetFrame.
         Result = ExceptionList->handler(ExceptionRecord, ExceptionList, NULL, (PVOID) &Dispatch);
 
-        DebugLog("%*s Result: %u, Dispatch: %p", Depth, "", Result, Dispatch);
+        DebugLog("%*s Result: %u, Dispatch: %p", Depth, "", Result, (PVOID)&Dispatch);
 
         if (Result != ExceptionContinueSearch) {
             // I've never seen any other handler return code with mpengine.

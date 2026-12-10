@@ -128,6 +128,22 @@ BOOL __noinline InstrumentationCallback(PVOID ImageStart, SIZE_T ImageSize)
     return TRUE;
 }
 
+#ifndef __x86_64__
+static EXCEPTION_DISPOSITION ExceptionHandler(struct _EXCEPTION_RECORD *ExceptionRecord,
+        struct _EXCEPTION_FRAME *EstablisherFrame,
+        struct _CONTEXT *ContextRecord,
+        struct _EXCEPTION_FRAME **DispatcherContext)
+{
+    LogMessage("Toplevel Exception Handler Caught Exception");
+    abort();
+}
+#endif
+
+static VOID ResourceExhaustedHandler(int Signal)
+{
+    errx(EXIT_FAILURE, "Resource Limits Exhausted, Signal %s", strsignal(Signal));
+}
+
 int main(int argc, char **argv, char **envp)
 {
     bool EnablePua = false;
@@ -200,12 +216,12 @@ int main(int argc, char **argv, char **envp)
     } else {
         // Calculate the commands needed to get export and map symbols visible in gdb.
         if (IsGdbPresent()) {
-            LogMessage("GDB: add-symbol-file %s %#x+%#x",
+            LogMessage("GDB: add-symbol-file %s %#lx+%#x",
                        image.name,
-                       image.image,
+                       (unsigned long)(uintptr_t)image.image,
                        PeHeader->OptionalHeader.BaseOfCode);
-            LogMessage("GDB: shell bash genmapsym.sh %#x+%#x symbols_%d.o < %s",
-                       image.image,
+            LogMessage("GDB: shell bash genmapsym.sh %#lx+%#x symbols_%d.o < %s",
+                       (unsigned long)(uintptr_t)image.image,
                        PeHeader->OptionalHeader.BaseOfCode,
                        getpid(),
                        ENGINE_MAP);
@@ -216,22 +232,6 @@ int main(int argc, char **argv, char **envp)
 
     if (get_export("__rsignal", &__rsignal) == -1) {
         errx(EXIT_FAILURE, "Failed to resolve mpengine entrypoint");
-    }
-
-#ifndef __x86_64__
-    EXCEPTION_DISPOSITION ExceptionHandler(struct _EXCEPTION_RECORD *ExceptionRecord,
-            struct _EXCEPTION_FRAME *EstablisherFrame,
-            struct _CONTEXT *ContextRecord,
-            struct _EXCEPTION_FRAME **DispatcherContext)
-    {
-        LogMessage("Toplevel Exception Handler Caught Exception");
-        abort();
-    }
-#endif
-
-    VOID ResourceExhaustedHandler(int Signal)
-    {
-        errx(EXIT_FAILURE, "Resource Limits Exhausted, Signal %s", strsignal(Signal));
     }
 
 #ifndef __x86_64__

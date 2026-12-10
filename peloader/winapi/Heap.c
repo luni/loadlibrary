@@ -218,12 +218,12 @@ bool win32_heap_guard_virtual_free(void *ptr)
 }
 
 STATIC HANDLE WINAPI GetProcessHeap(void) {
-    DebugLog("");
+    DebugLog("called");
     return (HANDLE) 'HEAP';
 }
 
 STATIC HANDLE WINAPI HeapCreate(DWORD flOptions, SIZE_T dwInitialSize, SIZE_T dwMaximumSize) {
-    DebugLog("%#x, %u, %u", flOptions, dwInitialSize, dwMaximumSize);
+    DebugLog("%#x, %zu, %zu", flOptions, dwInitialSize, dwMaximumSize);
     return (HANDLE) 'HEAP';
 }
 
@@ -265,7 +265,7 @@ STATIC BOOL WINAPI RtlFreeHeap(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress)
 }
 
 STATIC SIZE_T WINAPI HeapSize(HANDLE hHeap, DWORD dwFlags, PVOID lpMem) {
-    DebugLog("");
+    DebugLog("called");
     if (heap_guard_enabled()) {
         SIZE_T size = guard_size(lpMem);
         if (size)
@@ -275,7 +275,7 @@ STATIC SIZE_T WINAPI HeapSize(HANDLE hHeap, DWORD dwFlags, PVOID lpMem) {
 }
 
 STATIC PVOID WINAPI HeapReAlloc(HANDLE hHeap, DWORD dwFlags, PVOID lpMem, SIZE_T dwBytes) {
-    DebugLog("");
+    DebugLog("called");
     if (heap_guard_enabled()) {
         if (!lpMem || guard_size(lpMem))
             return guard_reallocate(lpMem, dwBytes);
@@ -287,7 +287,7 @@ STATIC PVOID WINAPI LocalAlloc(UINT uFlags, SIZE_T uBytes) {
     PVOID Buffer = heap_guard_enabled() ? guard_allocate(uBytes) : malloc(uBytes);
     assert(uFlags == 0);
 
-    DebugLog("%#x, %u => %p", uFlags, uBytes, Buffer);
+    DebugLog("%#x, %zu => %p", uFlags, uBytes, Buffer);
 
     return Buffer;
 }
@@ -305,7 +305,7 @@ STATIC PVOID WINAPI RtlCreateHeap(ULONG Flags,
                                   SIZE_T CommitSize,
                                   PVOID Lock,
                                   PVOID Parameters) {
-    DebugLog("%#x, %p, %#x, %#x, %p, %p",
+    DebugLog("%#x, %p, %#zx, %#zx, %p, %p",
             Flags,
             HeapBase,
             ReserveSize,
@@ -319,7 +319,7 @@ STATIC PVOID WINAPI RtlCreateHeap(ULONG Flags,
 STATIC PVOID WINAPI RtlAllocateHeap(PVOID HeapHandle,
                                     ULONG Flags,
                                     SIZE_T Size) {
-    DebugLog("%p, %#x, %u", HeapHandle, Flags, Size);
+    DebugLog("%p, %#x, %zu", HeapHandle, Flags, Size);
 
     if (heap_guard_enabled())
         return guard_allocate(Size);
@@ -330,7 +330,7 @@ STATIC NTSTATUS WINAPI RtlSetHeapInformation(PVOID Heap,
                                              HEAP_INFORMATION_CLASS HeapInformationClass,
                                              PVOID HeapInformation,
                                              SIZE_T HeapInformationLength) {
-    DebugLog("%p, %d", Heap, HeapInformationLength);
+    DebugLog("%p, %zu", Heap, HeapInformationLength);
     return 0;
 }
 
@@ -375,7 +375,7 @@ STATIC PVOID WINAPI GlobalAlloc(UINT uFlags, SIZE_T uBytes)
     PVOID Buffer = heap_guard_enabled() ? guard_allocate(uBytes) : malloc(uBytes);
     assert(uFlags == 0);
 
-    DebugLog("%#x, %u => %p", uFlags, uBytes, Buffer);
+    DebugLog("%#x, %zu => %p", uFlags, uBytes, Buffer);
 
     return Buffer;
 }

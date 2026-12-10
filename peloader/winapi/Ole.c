@@ -31,17 +31,17 @@ STATIC DWORD WINAPI CoInitializeEx(PVOID pvReserved, DWORD dCwoInit) {
 }
 
 STATIC DWORD WINAPI CoSetProxyBlanket(PVOID a) {
-    DebugLog("");
+    DebugLog("called");
     return -1;
 }
 
 STATIC DWORD WINAPI CoUninitialize(PVOID a) {
-    DebugLog("");
+    DebugLog("called");
     return -1;
 }
 
 STATIC DWORD WINAPI IIDFromString(PVOID a) {
-    DebugLog("");
+    DebugLog("called");
     return -1;
 }
 

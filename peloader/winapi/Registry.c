@@ -63,7 +63,7 @@ STATIC LONG WINAPI RegOpenKeyExA(HANDLE hKey, LPCSTR lpSubKey, DWORD ulOptions, 
 }
 
 STATIC LONG WINAPI RegCloseKey(HANDLE hKey) {
-    DebugLog("%p");
+    DebugLog("%p", hKey);
     return 0;
 }
 
@@ -174,7 +174,7 @@ STATIC NTSTATUS WINAPI NtQueryValueKey(
         ULONG Length,
         PULONG ResultLength
 ) {
-    DebugLog("%p, %p, %u, %u, %u, %p", KeyHandle, ValueName, KeyValueInformationClass, KeyValueInformation, Length, ResultLength);
+    DebugLog("%p, %p, %u, %p, %u, %p", KeyHandle, ValueName, KeyValueInformationClass, KeyValueInformation, Length, ResultLength);
 
     if (KeyValueInformationClass != 2) {
         DebugLog("NOT SUPPROTED");
@@ -281,7 +281,7 @@ STATIC DWORD WINAPI RegGetValueA(
   PVOID   pvData,
   LPDWORD pcbData
 ){
-    DebugLog(lpValue);
+    DebugLog("%s", lpValue);
     if (pvData != NULL && !strcmp(lpValue, "CurrentVersion") && *pcbData >= 4){
         strcpy(pvData, "6.3");
         *pcbData=4;

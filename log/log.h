@@ -32,9 +32,13 @@
      } while (false)
 #endif
 
-void l_message_(const char *function, const char *format, ...);
-void l_debug_(const char *function, const char *format, ...);
-void l_warning_(const char *function, const char *format, ...);
-void l_error_(const char *function, const char *format, ...);
+void l_message_(const char *function, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+void l_debug_(const char *function, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+void l_warning_(const char *function, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+void l_error_(const char *function, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
 
 #endif

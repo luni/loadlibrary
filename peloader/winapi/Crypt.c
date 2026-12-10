@@ -84,12 +84,12 @@ typedef struct _CERT_CONTEXT {
 
 static NTSTATUS WINAPI
 BCryptOpenAlgorithmProvider(PVOID phAlgorithm, PWCHAR pszAlgId, PWCHAR pszImplementation, DWORD dwFlags) {
-    DebugLog("");
+    DebugLog("called");
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS WINAPI BCryptCloseAlgorithmProvider(HANDLE hAlgorithm, ULONG dwFlags) {
-    DebugLog("");
+    DebugLog("called");
     return STATUS_SUCCESS;
 }
 
@@ -104,7 +104,7 @@ static NTSTATUS WINAPI BCryptGenRandom(PVOID phAlgorithm, PUCHAR pbBuffer, ULONG
         close(randomfd);
     }
 
-    DebugLog("%p, %p, %lu, %#x [fd=%d]", phAlgorithm, pbBuffer, cbBuffer, dwFlags, randomfd);
+    DebugLog("%p, %p, %u, %#x [fd=%d]", phAlgorithm, pbBuffer, cbBuffer, dwFlags, randomfd);
 
     if (read(randomfd, pbBuffer, cbBuffer) != cbBuffer) {
         DebugLog("failed to generate random data, %m");
@@ -147,7 +147,7 @@ static HANDLE WINAPI CertOpenStore(PCHAR lpszStoreProvider,
                                    PVOID hCryptProv,
                                    DWORD dwFlags,
                                    PVOID pvPara) {
-    DebugLog("");
+    DebugLog("called");
     return (HANDLE) 'STOR';
 }
 
@@ -322,7 +322,7 @@ static PVOID WINAPI CertFindCertificateInStore(HANDLE hCertStore,
 }
 
 static BOOL WINAPI CertCloseStore(HANDLE hCertStore, DWORD dwFlags) {
-    DebugLog("");
+    DebugLog("called");
     return TRUE;
 }
 
@@ -461,7 +461,7 @@ CertVerifyCertificateChainPolicy(PVOID pszPolicyOID, PVOID pChainContext, PVOID 
 }
 
 static BOOL WINAPI CryptDestroyHash(DWORD hHash) {
-    DebugLog("%p", hHash);
+    DebugLog("%#x", hHash);
 
     assert(hHash == 'SHA2' || hHash == 'SHA1');
 

@@ -17,22 +17,22 @@
 #include "SrwLockImpl.h"
 
 static WINAPI PVOID CreateThreadPoolWait(PVOID pwa) {
-    DebugLog("");
+    DebugLog("called");
     return (PVOID) 0x41414141;
 }
 
 static WINAPI PVOID CreateThreadPool(PVOID reserved) {
-    DebugLog("");
+    DebugLog("called");
     return (PVOID) 0x41414141;
 }
 
 static WINAPI PVOID CreateThreadpoolTimer(PVOID pfnti, PVOID pv, PVOID pcbe) {
-    DebugLog("");
+    DebugLog("called");
     return (PVOID) 0x41414141;
 }
 
 static WINAPI PVOID CreateThreadpoolWork(PVOID pfnwk, PVOID pv, PVOID pcbe) {
-    DebugLog("");
+    DebugLog("called");
     return (PVOID) 0x41414141;
 }
 
@@ -83,37 +83,37 @@ static WINAPI BOOL SleepConditionVariableSRW(PVOID ConditionVariable,
 
 
 static WINAPI PVOID CreateThreadpoolWait() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID SetThreadpoolWait() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID SubmitThreadpoolWork() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID CancelThreadpoolIo() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID CloseThreadpool() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID CloseThreadpoolIo() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID CloseThreadpoolWait() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
@@ -122,37 +122,37 @@ static WINAPI void CloseThreadpoolWork(PVOID pwk) {
 }
 
 static WINAPI PVOID CreateThreadpool() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID CreateThreadpoolIo() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID SetThreadpoolThreadMaximum() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID SetThreadpoolThreadMinimum() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID StartThreadpoolIo() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID WaitForThreadpoolIoCallbacks() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
 static WINAPI PVOID WaitForThreadpoolWaitCallbacks() {
-    DebugLog("");
+    DebugLog("called");
     return NULL;
 }
 
@@ -161,7 +161,7 @@ static WINAPI void WaitForThreadpoolWorkCallbacks(PVOID pwk, BOOL fCancelPending
 }
 
 static WINAPI void name() {
-    DebugLog("");
+    DebugLog("called");
     __debugbreak();
 }
 
@@ -174,7 +174,7 @@ static WINAPI HANDLE CreateThread(
   LPDWORD                 lpThreadId
 ){
 
-DebugLog("");
+DebugLog("called");
 return (HANDLE) (uintptr_t) 0x41414141;
 
 }
@@ -183,7 +183,7 @@ static WINAPI BOOL GetExitCodeThread(
   HANDLE  hThread,
   LPDWORD lpExitCode
 ){
-    DebugLog("");
+    DebugLog("called");
     return 1;
 }
 

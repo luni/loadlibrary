@@ -64,7 +64,7 @@ static DWORD WINAPI GetCurrentProcessId(VOID) {
 
 static BOOL WINAPI RegisterWaitForSingleObject(PHANDLE phNewWaitObject, HANDLE hObject, PVOID Callback, PVOID Context,
                                                ULONG dwMilliseconds, ULONG dwFlags) {
-    DebugLog("");
+    DebugLog("called");
     return TRUE;
 }
 
@@ -101,7 +101,7 @@ static BOOL WINAPI CreateTimerQueueTimer(PHANDLE phNewTimer,
                                          DWORD DueTime,
                                          DWORD Period,
                                          ULONG Flags) {
-    DebugLog("");
+    DebugLog("called");
     return TRUE;
 }
 
@@ -110,7 +110,7 @@ static BOOL WINAPI GetThreadTimes(HANDLE hThread,
                                   PFILETIME lpExitTime,
                                   PFILETIME lpKernelTime,
                                   PFILETIME lpUserTime) {
-    DebugLog("");
+    DebugLog("called");
     return TRUE;
 }
 
@@ -120,12 +120,12 @@ static ULONG WINAPI RtlNtStatusToDosError(NTSTATUS Status) {
 }
 
 static BOOL WINAPI SetThreadToken(PHANDLE Thread, HANDLE Token) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 
 static BOOL WINAPI ProcessIdToSessionId(DWORD dwProcessId, DWORD *pSessionId) {
-    DebugLog("");
+    DebugLog("called");
     return FALSE;
 }
 
