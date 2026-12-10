@@ -51,6 +51,7 @@ struct pe_image {
     BOOL WINAPI (*entry)(PVOID hinstDLL, DWORD fdwReason, PVOID lpvReserved);
     void *image;
     size_t size;
+    size_t map_size;
     int type;
 
     IMAGE_NT_HEADERS *nt_hdr;

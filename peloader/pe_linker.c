@@ -141,6 +141,21 @@ void * get_export_address(const char *name)
     return NULL;
 }
 
+static const char *dll_basename(const char *name)
+{
+        const char *backslash = strrchr(name, '\\');
+        const char *slash = strrchr(name, '/');
+        const char *base = backslash;
+
+        if (slash && (!base || slash > base))
+                base = slash;
+        return base ? base + 1 : name;
+}
+
+/* Compare two DLL names ignoring case, any directory components and the
+ * extension. Windows module resolution works on bare module names, so
+ * "engine/x64/mpengine.dll", "mpengine.dll" and "MPENGINE" all refer to the
+ * same module. */
 static int dll_names_equal(const char *a, const char *b)
 {
         char base_a[128], base_b[128];
@@ -149,6 +164,9 @@ static int dll_names_equal(const char *a, const char *b)
 
         if (!a || !b)
                 return 0;
+
+        a = dll_basename(a);
+        b = dll_basename(b);
 
         dot = strrchr(a, '.');
         len = dot ? (size_t)(dot - a) : strlen(a);
@@ -405,7 +423,7 @@ int import(void *image, IMAGE_IMPORT_DESCRIPTOR *dirent, char *dll)
 
         for (i = 0; lookup_tbl[i]; i++) {
                 if (IMAGE_SNAP_BY_ORDINAL(lookup_tbl[i])) {
-                        ERROR("ordinal import not supported: %llu", (uint64_t)lookup_tbl[i]);
+                        ERROR("ordinal import not supported: %llu", (unsigned long long)lookup_tbl[i]);
                         address_tbl[i] = (ULONG_PTR) ordinal_import_stub;
                         continue;
                 }
@@ -637,8 +655,8 @@ static int fix_pe_image(struct pe_image *pe)
                           0);
 
         if (image == MAP_FAILED) {
-                ERROR("failed to mmap desired space for image: %d bytes, image base %#x, %m",
-                    image_size, pe->opt_hdr->ImageBase);
+                ERROR("failed to mmap desired space for image: %d bytes, image base %#llx, %m",
+                    image_size, (unsigned long long)pe->opt_hdr->ImageBase);
                 return -ENOMEM;
         }
 
@@ -672,10 +690,11 @@ static int fix_pe_image(struct pe_image *pe)
         }
 
         // If the original is still there, clean it up.
-        munmap(pe->image, pe->size);
+        munmap(pe->image, pe->map_size ? pe->map_size : pe->size);
 
         pe->image = image;
         pe->size = image_size;
+        pe->map_size = image_size + getpagesize();
 
         /* Update our internal pointers */
         pe->nt_hdr = (IMAGE_NT_HEADERS *)
@@ -761,6 +780,10 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
                         return -EINVAL;
                 }
 
+                /* The initial mapping is the raw file contents. */
+                if (!pe->map_size)
+                        pe->map_size = pe->size;
+
                 pe->nt_hdr =
                         (IMAGE_NT_HEADERS *)(pe->image + dos_hdr->e_lfanew);
                 pe->opt_hdr = &pe->nt_hdr->OptionalHeader;
@@ -827,6 +850,18 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
         memcpy(linked_images, pe_image, n * sizeof(struct pe_image));
         num_linked_images = n;
         image_is_linked = true;
+
+        /* The export table recorded pointers into the caller's image array.
+         * Repoint them at the loader-owned copy so the table stays valid
+         * after the caller releases or reuses its array. */
+        for (i = 0; i < n; i++) {
+                size_t j;
+
+                for (j = 0; j < num_pe_exports; j++) {
+                        if (pe_exports[j].dll == pe_image[i].name)
+                                pe_exports[j].dll = linked_images[i].name;
+                }
+        }
         return 0;
 }
 
@@ -891,8 +926,11 @@ error:
     if (fd >= 0)
         close(fd);
 
-    if (image != MAP_FAILED)
-        munmap(image, buf.st_size);
+    if (*image != MAP_FAILED) {
+        munmap(*image, *size);
+        *image = MAP_FAILED;
+        *size = 0;
+    }
 
     return false;
 }
@@ -900,18 +938,35 @@ error:
 // Unmap and unlink a dll
 bool pe_unload_library(struct pe_image pe)
 {
-    const struct pe_image *mapped = &pe;
+    unsigned short i;
 
-    if (image_is_linked)
-        return false;
+    if (!image_is_linked) {
+        /* The image was mapped but never linked, unmap it directly. */
+        if (munmap(pe.image, pe.map_size ? pe.map_size : pe.size) != 0)
+            return false;
+        return true;
+    }
 
-    if (munmap(mapped->image, mapped->size) != 0)
-        return false;
+    /* Linked images are interdependent, so the whole set is unloaded
+     * together. After this returns the loader is ready to link a new set. */
+    for (i = 0; i < num_linked_images; i++) {
+        size_t length = linked_images[i].map_size
+                        ? linked_images[i].map_size
+                        : linked_images[i].size;
 
-    // Search PE exports
+        if (linked_images[i].image && length)
+            munmap(linked_images[i].image, length);
+    }
+
+    free(linked_images);
+    linked_images = NULL;
+    num_linked_images = 0;
+    image_is_linked = false;
+
     free(pe_exports);
     pe_exports = NULL;
     num_pe_exports = 0;
+    num_pe_exports_allocated = 0;
 
     return true;
 }
