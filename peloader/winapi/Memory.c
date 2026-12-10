@@ -14,6 +14,7 @@
 #include "winexports.h"
 #include "util.h"
 #include "codealloc.h"
+#include "Heap.h"
 
 #define PAGE_READONLY 0x02
 #define PAGE_READWRITE 0x04
@@ -31,10 +32,11 @@ STATIC PVOID WINAPI VirtualAlloc(PVOID lpAddress, SIZE_T dwSize, DWORD flAllocat
     }
 
     // This VirtualAlloc() always returns PAGE_EXECUTE_READWRITE memory.
-    if (flProtect == PAGE_READWRITE)
-        return code_malloc(dwSize);
-    if (flProtect == PAGE_EXECUTE_READWRITE) {
-        DebugLog("JIT PAGE_EXECUTE_READWRITE Allocation Requested");
+    if (flProtect == PAGE_READWRITE || flProtect == PAGE_EXECUTE_READWRITE) {
+        if (win32_heap_guard_enabled())
+            return win32_heap_guard_virtual_allocate(dwSize, flProtect == PAGE_EXECUTE_READWRITE);
+        if (flProtect == PAGE_EXECUTE_READWRITE)
+            DebugLog("JIT PAGE_EXECUTE_READWRITE Allocation Requested");
         return code_malloc(dwSize);
     }
 
@@ -54,8 +56,11 @@ STATIC BOOL WINAPI VirtualUnlock(PVOID lpAddress, SIZE_T dwSize) {
 }
 
 STATIC BOOL WINAPI VirtualFree(PVOID lpAddress, SIZE_T dwSize, DWORD dwFreeType) {
-    if (dwFreeType == MEM_RELEASE)
+    if (dwFreeType == MEM_RELEASE) {
+        if (win32_heap_guard_enabled() && win32_heap_guard_virtual_free(lpAddress))
+            return TRUE;
         code_free(lpAddress);
+    }
     return TRUE;
 }
 
