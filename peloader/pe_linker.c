@@ -67,6 +67,12 @@ PKUSER_SHARED_DATA SharedUserData;
 
 #define DBGLINKER(fmt, ...)
 
+static bool pe_loader_verbose(void)
+{
+    const char *value = getenv("QAAC_PELOADER_DEBUG");
+    return value && *value && strcmp(value, "0") != 0;
+}
+
 #ifndef NDEBUG
 #define ERROR(fmt, ...) printf("%s (%s:%d): " fmt "\n", \
                                    DRIVER_NAME, __func__,               \
@@ -388,7 +394,8 @@ int import(void *image, IMAGE_IMPORT_DESCRIPTOR *dirent, char *dll)
                         symname = RVA2VA(image, ((lookup_tbl[i] & ~IMAGE_ORDINAL_FLAG) + 2), char *);
                 }
                 if (get_export_ex(dll, symname, &adr) < 0) {
-                        fprintf(stderr, "peloader: unresolved import: %s!%s\n", dll, symname);
+                        if (pe_loader_verbose())
+                                fprintf(stderr, "peloader: unresolved import: %s!%s\n", dll, symname);
                         address_tbl[i] = (ULONG_PTR) unknown_symbol_stub;
                         continue;
                 } else {
