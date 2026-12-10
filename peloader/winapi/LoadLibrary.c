@@ -142,11 +142,9 @@ static DWORD copy_module_name_ansi(const struct pe_image *image,
                                    PCHAR lpFilename, DWORD nSize)
 {
     char path[256];
-    size_t length;
 
     snprintf(path, sizeof path, "C:\\qaac-unix\\%s",
              image ? image->name : "qaac.exe");
-    length = strlen(path);
 
     /* Nothing may be read or written when the caller provides no space. */
     if (!nSize)

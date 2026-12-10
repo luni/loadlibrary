@@ -183,16 +183,24 @@ static LONG WINAPI SHGetFolderPathAndSubDirW(PVOID hwnd,
     LONG result = SHGetFolderPathW(hwnd, nFolder, hToken, dwFlags, pszPath);
     size_t length;
     size_t sublength;
+    size_t separator;
 
     if (result != 0 || !pszSubDir || !*pszSubDir)
         return result;
 
     length = CountWideChars(pszPath);
     sublength = CountWideChars(pszSubDir);
-    if (length && pszPath[length - 1] != '\\') {
-        pszPath[length++] = '\\';
-        pszPath[length] = 0;
+    separator = (length && pszPath[length - 1] != '\\') ? 1 : 0;
+
+    /* pszPath is a MAX_PATH buffer: a combined path that does not fit is
+     * an error with an empty result, never a buffer overflow. */
+    if (length + separator + sublength + 1 > 260) {
+        pszPath[0] = 0;
+        return (LONG)0x80070057; /* E_INVALIDARG */
     }
+
+    if (separator)
+        pszPath[length++] = '\\';
     memcpy(pszPath + length, pszSubDir, (sublength + 1) * sizeof(WCHAR));
     return result;
 }

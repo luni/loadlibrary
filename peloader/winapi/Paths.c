@@ -62,22 +62,24 @@ DWORD WINAPI GetLongPathNameA(LPCSTR lpszShortPath,
                               LPSTR lpszLongPath,
                               DWORD cchBuffer) {
     // For now we just return the 8.3 format path as the long path
-    if (cchBuffer > strlen(lpszShortPath)) {
-        memcpy(lpszLongPath, lpszShortPath, sizeof(lpszShortPath));
+    size_t length = strlen(lpszShortPath);
+    if (cchBuffer > length) {
+        memcpy(lpszLongPath, lpszShortPath, length + 1);
     }
 
-    return strlen(lpszShortPath);
+    return length;
 }
 
 DWORD WINAPI GetLongPathNameW(LPCWSTR lpszShortPath,
                               LPWSTR lpszLongPath,
                               DWORD cchBuffer) {
     // For now we just return the 8.3 format path as the long path
-    if (cchBuffer > CountWideChars(lpszShortPath)) {
-        memcpy(lpszLongPath, lpszShortPath, CountWideChars(lpszShortPath) * sizeof(WCHAR));
+    size_t length = CountWideChars(lpszShortPath);
+    if (cchBuffer > length) {
+        memcpy(lpszLongPath, lpszShortPath, (length + 1) * sizeof(WCHAR));
     }
 
-    return CountWideChars(lpszShortPath);
+    return length;
 }
 
 DECLARE_CRT_EXPORT("GetTempPathA", GetTempPathA);
