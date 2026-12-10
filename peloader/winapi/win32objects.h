@@ -72,6 +72,7 @@ BOOL win32_event_set(HANDLE handle);
 BOOL win32_event_reset(HANDLE handle);
 BOOL win32_semaphore_release(HANDLE handle, LONG count, LONG *previous);
 BOOL win32_mutex_release(HANDLE handle);
+DWORD win32_current_thread_id(void);
 BOOL win32_thread_resume(HANDLE handle);
 BOOL win32_thread_get_exit_code(HANDLE handle, DWORD *exit_code);
 VOID win32_thread_exit(DWORD exit_code);

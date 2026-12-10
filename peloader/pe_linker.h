@@ -1077,6 +1077,10 @@ typedef struct _TEB {
     PVOID       ActiveRpcInfo;
     PVOID       ThreadLocalStoragePointer;
     PPEB        ProcessEnvironmentBlock;
+    // LastErrorValue is at 0x34 (x86) / 0x68 (x64) directly after the PEB
+    // pointer in the real layouts, and both GetLastError and optimized CRTs
+    // access it through the TEB.
+    DWORD       LastErrorValue;
     // The fields below this are deliberately omitted so that access causes a
     // crash (because of the segment limit). This lets me know I have to fix
     // it, otherwise the error is very difficult to track down.

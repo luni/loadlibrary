@@ -47,6 +47,11 @@ static BOOL WINAPI GetExitCodeThread(HANDLE hThread, PDWORD lpExitCode)
     return win32_thread_get_exit_code(hThread, lpExitCode);
 }
 
+static DWORD WINAPI GetCurrentThreadId(VOID)
+{
+    return win32_current_thread_id();
+}
+
 static int WINAPI GetThreadPriority(HANDLE hThread)
 {
     (void)hThread;
@@ -74,6 +79,7 @@ DECLARE_CRT_EXPORT("ResumeThread", ResumeThread);
 DECLARE_CRT_EXPORT("ExitThread", ExitThread);
 DECLARE_CRT_EXPORT("FreeLibraryAndExitThread", FreeLibraryAndExitThread);
 DECLARE_CRT_EXPORT("GetExitCodeThread", GetExitCodeThread);
+DECLARE_CRT_EXPORT("GetCurrentThreadId", GetCurrentThreadId);
 DECLARE_CRT_EXPORT("GetThreadPriority", GetThreadPriority);
 DECLARE_CRT_EXPORT("SetThreadPriority", SetThreadPriority);
 DECLARE_CRT_EXPORT("OpenThread", OpenThread);

@@ -7,6 +7,7 @@
 #include "winnt_types.h"
 #include "pe_linker.h"
 #include "ntoskernel.h"
+#include "threadstate.h"
 #include "log.h"
 #include "winexports.h"
 #include "util.h"
@@ -15,26 +16,24 @@
 # define TLS_OUT_OF_INDEXES 0xFFFFFFFF
 #endif
 
-// Index zero is reserved for .tls
-static int TlsIndex = 1;
-extern uintptr_t LocalStorage[1024];
-extern PFLS_CALLBACK_FUNCTION FlsCallbacks[1024];
-
-
 STATIC DWORD WINAPI TlsAlloc(void) {
-    if (TlsIndex >= ARRAY_SIZE(LocalStorage) - 1) {
-        DebugLog("TlsAlloc() => %#x", TlsIndex);
+    DWORD index = win32_tls_allocate_index();
+
+    if (index == TLS_OUT_OF_INDEXES_WIN32) {
+        DebugLog("TlsAlloc() => out of indexes");
         return TLS_OUT_OF_INDEXES;
     }
 
-    return TlsIndex++;
+    return index;
 }
 
 STATIC BOOL WINAPI TlsSetValue(DWORD dwTlsIndex, PVOID lpTlsValue) {
+    uintptr_t *slots = win32_tls_slots();
+
     DebugLog("TlsSetValue(%u, %p)", dwTlsIndex, lpTlsValue);
 
-    if (dwTlsIndex < ARRAY_SIZE(LocalStorage)) {
-        LocalStorage[dwTlsIndex] = (uintptr_t) (lpTlsValue);
+    if (dwTlsIndex < WIN32_TLS_SLOT_COUNT) {
+        slots[dwTlsIndex] = (uintptr_t) (lpTlsValue);
         return TRUE;
     }
 
@@ -43,16 +42,20 @@ STATIC BOOL WINAPI TlsSetValue(DWORD dwTlsIndex, PVOID lpTlsValue) {
 }
 
 STATIC PVOID WINAPI TlsGetValue(DWORD dwTlsIndex) {
-    if (dwTlsIndex < ARRAY_SIZE(LocalStorage)) {
-        return (PVOID) LocalStorage[dwTlsIndex];
+    uintptr_t *slots = win32_tls_slots();
+
+    if (dwTlsIndex < WIN32_TLS_SLOT_COUNT) {
+        return (PVOID) slots[dwTlsIndex];
     }
 
     return 0;
 }
 
 STATIC BOOL WINAPI TlsFree(DWORD dwTlsIndex) {
-    if (dwTlsIndex < ARRAY_SIZE(LocalStorage)) {
-        LocalStorage[dwTlsIndex] = (uintptr_t) NULL;
+    uintptr_t *slots = win32_tls_slots();
+
+    if (dwTlsIndex < WIN32_TLS_SLOT_COUNT) {
+        slots[dwTlsIndex] = (uintptr_t) NULL;
         return TRUE;
     }
 
@@ -78,10 +81,12 @@ static DWORD WINAPI FlsSetValue(DWORD dwFlsIndex, PVOID lpFlsData) {
 }
 
 static PVOID WINAPI FlsGetValue(DWORD dwFlsIndex) {
+    uintptr_t *slots = win32_tls_slots();
+
     DebugLog("%#x", dwFlsIndex);
 
-    if (dwFlsIndex < ARRAY_SIZE(LocalStorage)) {
-        return (PVOID) LocalStorage[dwFlsIndex];
+    if (dwFlsIndex < WIN32_TLS_SLOT_COUNT) {
+        return (PVOID) slots[dwFlsIndex];
     }
 
     return 0;

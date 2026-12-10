@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "winexports.h"
+#include "threadstate.h"
 #include "log.h"
 
 #define WAIT_OBJECT_0 0
@@ -465,6 +466,12 @@ static void thread_cleanup(void *opaque)
     win32_object_unref(&thread->object);
 }
 
+static void threadstate_cleanup(void *opaque)
+{
+    (void)opaque;
+    win32_threadstate_detach();
+}
+
 static void *thread_trampoline(void *opaque)
 {
     struct win32_thread *thread = opaque;
@@ -472,16 +479,27 @@ static void *thread_trampoline(void *opaque)
 
     pthread_detach(pthread_self());
     current_thread_object = thread;
+
+    /* The cleanup handlers run in reverse order: the thread state teardown
+     * runs first so that TLS detach and FLS callbacks can still use the TEB,
+     * the object cleanup marks the thread finished afterwards. If the attach
+     * fails, the detach is a no-op. */
     pthread_cleanup_push(thread_cleanup, thread);
+    pthread_cleanup_push(threadstate_cleanup, NULL);
 
-    pthread_mutex_lock(&thread->mutex);
-    while (!thread->start_gate_open)
-        pthread_cond_wait(&thread->cond, &thread->mutex);
-    pthread_mutex_unlock(&thread->mutex);
+    if (win32_threadstate_attach()) {
+        pthread_mutex_lock(&thread->mutex);
+        while (!thread->start_gate_open)
+            pthread_cond_wait(&thread->cond, &thread->mutex);
+        pthread_mutex_unlock(&thread->mutex);
 
-    exit_code = thread->start_routine(thread->parameter);
+        exit_code = thread->start_routine(thread->parameter);
+    } else {
+        exit_code = (DWORD)-1;
+    }
     thread->exit_code = exit_code;
 
+    pthread_cleanup_pop(1);
     pthread_cleanup_pop(1);
     return NULL;
 }
@@ -530,6 +548,14 @@ BOOL win32_thread_resume(HANDLE handle)
     return TRUE;
 }
 
+DWORD win32_current_thread_id(void)
+{
+    struct win32_thread *thread = current_thread_object;
+    if (thread)
+        return thread->thread_id;
+    return (DWORD)getpid();
+}
+
 BOOL win32_thread_get_exit_code(HANDLE handle, DWORD *exit_code)
 {
     struct win32_thread *thread = (struct win32_thread *)win32_object_from_handle(handle);
@@ -545,8 +571,11 @@ BOOL win32_thread_get_exit_code(HANDLE handle, DWORD *exit_code)
 VOID win32_thread_exit(DWORD exit_code)
 {
     struct win32_thread *thread = current_thread_object;
-    if (!thread)
-        exit(exit_code);
+    if (!thread) {
+        /* ExitThread() on the main thread terminates only that thread; the
+         * process stays alive while other threads are running. */
+        pthread_exit(NULL);
+    }
     thread->exit_code = exit_code;
     pthread_exit(NULL);
 }

@@ -43,6 +43,7 @@
 #include "util.h"
 #include "log.h"
 #include "hook.h"
+#include "threadstate.h"
 
 struct pe_exports {
         char *dll;
@@ -104,15 +105,6 @@ static const char *image_directory_name[] = {
 };
 
 extern struct wrap_export crt_exports[];
-
-uintptr_t LocalStorage[1024] = {0};
-PFLS_CALLBACK_FUNCTION FlsCallbacks[1024] = {0};
-
-static ULONG TlsBitmapData[32];
-static RTL_BITMAP TlsBitmap = {
-    .SizeOfBitMap = sizeof(TlsBitmapData) * CHAR_BIT,
-    .Buffer = (PVOID) &TlsBitmapData[0],
-};
 
 struct hsearch_data extraexports;
 struct hsearch_data crtexports;
@@ -824,23 +816,16 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
                 //       pe->opt_hdr->AddressOfEntryPoint);
 
                 // Check if there were enough data directories for a TLS section.
-                if (pe->opt_hdr->NumberOfRvaAndSizes >= IMAGE_DIRECTORY_ENTRY_TLS) {
-                    // Normally, we would be expected to allocate a TLS slot,
-                    // place the number into *TlsData->AddressOfIndex, and make
-                    // it a pointer to RawData, and then process the callbacks.
-                    //
-                    // We don't support threads, so it seems safe to just
-                    // pre-allocate a slot and point it straight to the
-                    // template data.
-                    //
-                    // FIXME: Verify callbacks list is empty and SizeOfZeroFill is zero.
-                    //
+                if (pe->opt_hdr->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_TLS &&
+                    pe->opt_hdr->DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress) {
+                    // Allocate a TLS slot for the image, write the number into
+                    // *TlsData->AddressOfIndex and register the template data,
+                    // which is copied into the TLS slots of every thread.
                     PIMAGE_TLS_DIRECTORY TlsData = RVA2VA(pe->image,
                                                           pe->opt_hdr->DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS].VirtualAddress,
                                                           IMAGE_TLS_DIRECTORY *);
 
-                    // This means that slot 0 is reserved.
-                    LocalStorage[0] = (uintptr_t) TlsData->RawDataStart;
+                    win32_tls_register_template(TlsData, pe->image);
                 }
         }
 
@@ -862,6 +847,10 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
                                 pe_exports[j].dll = linked_images[i].name;
                 }
         }
+
+        /* Copy the static TLS templates into the current thread and run the
+         * TLS callbacks before the entry points are invoked. */
+        win32_tls_link_complete();
         return 0;
 }
 
@@ -967,67 +956,6 @@ bool pe_unload_library(struct pe_image pe)
     pe_exports = NULL;
     num_pe_exports = 0;
     num_pe_exports_allocated = 0;
-
-    return true;
-}
-
-bool setup_nt_threadinfo(PEXCEPTION_HANDLER ExceptionHandler)
-{
-    static bool segment_installed;
-    static EXCEPTION_FRAME ExceptionFrame;
-    // RTL_USER_PROCESS_PARAMETERS, the CRT reads flags from it. An empty one
-    // is fine, but it must exist.
-    static uint8_t ProcessParameters[0x400];
-    static PEB ProcessEnvironmentBlock = {
-        .TlsBitmap          = &TlsBitmap,
-        .ProcessParameters  = ProcessParameters,
-    };
-    static TEB ThreadEnvironment = {
-        .Tib.Self                   = &ThreadEnvironment.Tib,
-        .ThreadLocalStoragePointer  = LocalStorage, // https://github.com/taviso/loadlibrary/issues/65
-        .ProcessEnvironmentBlock    = &ProcessEnvironmentBlock,
-    };
-    struct user_desc pebdescriptor = {
-        .entry_number       = -1,
-        .base_addr          = (uintptr_t) &ThreadEnvironment,
-        .limit              = sizeof ThreadEnvironment,
-        .seg_32bit          = 1,
-        .contents           = 0,
-        .read_exec_only     = 0,
-        .limit_in_pages     = 0,
-        .seg_not_present    = 0,
-        .useable            = 1,
-#ifdef __x86_64__
-        .lm                 = 1,
-#endif
-    };
-
-    if (ExceptionHandler) {
-        if (ThreadEnvironment.Tib.ExceptionList) {
-            DebugLog("Resetting ThreadInfo.ExceptionList");
-        }
-        ExceptionFrame.handler              = ExceptionHandler;
-        ExceptionFrame.prev                 = NULL;
-        ThreadEnvironment.Tib.ExceptionList = &ExceptionFrame;
-    }
-
-    if (!segment_installed) {
-#ifdef __x86_64__
-        long set_tib_syscall_result = syscall(__NR_arch_prctl, ARCH_SET_GS, &ThreadEnvironment);
-#else
-        long set_tib_syscall_result = syscall(__NR_set_thread_area, &pebdescriptor);
-#endif
-        if (set_tib_syscall_result != 0) {
-            int error = errno;
-            l_error("Failed to set the thread area. Error: %u", error);
-            return false;
-        }
-#ifndef __x86_64__
-        // Install descriptor
-        asm("mov %[segment], %%fs" :: [segment] "r"(pebdescriptor.entry_number*8+3));
-#endif
-        segment_installed = true;
-    }
 
     return true;
 }
