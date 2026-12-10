@@ -63,10 +63,13 @@ DWORD WINAPI GetLongPathNameA(LPCSTR lpszShortPath,
                               DWORD cchBuffer) {
     // For now we just return the 8.3 format path as the long path
     size_t length = strlen(lpszShortPath);
-    if (cchBuffer > length) {
-        memcpy(lpszLongPath, lpszShortPath, length + 1);
-    }
 
+    /* Undersized buffers must report the required size including the
+     * terminator, otherwise the usual query-then-allocate sequence never
+     * copies anything. */
+    if (cchBuffer < length + 1)
+        return length + 1;
+    memcpy(lpszLongPath, lpszShortPath, length + 1);
     return length;
 }
 
@@ -75,10 +78,10 @@ DWORD WINAPI GetLongPathNameW(LPCWSTR lpszShortPath,
                               DWORD cchBuffer) {
     // For now we just return the 8.3 format path as the long path
     size_t length = CountWideChars(lpszShortPath);
-    if (cchBuffer > length) {
-        memcpy(lpszLongPath, lpszShortPath, (length + 1) * sizeof(WCHAR));
-    }
 
+    if (cchBuffer < length + 1)
+        return length + 1;
+    memcpy(lpszLongPath, lpszShortPath, (length + 1) * sizeof(WCHAR));
     return length;
 }
 

@@ -326,11 +326,20 @@ static BOOL WINAPI FindClose(HANDLE hFindFile) {
     return TRUE;
 }
 
-static DWORD WINAPI GetCurrentDirectoryW(DWORD BufferLength, LPWSTR Buffer) 
+static DWORD WINAPI GetCurrentDirectoryW(DWORD BufferLength, LPWSTR Buffer)
 {
+    /* The emulated process pretends to run from the system directory, as
+     * before; this implementation just failed to copy it anywhere. On
+     * success the count excludes the terminator, an undersized buffer
+     * yields the required size including it. */
+    static const WCHAR current_directory[] = L"C:\\Windows\\System32";
+    DWORD length = CountWideChars(current_directory);
+
     DebugLog("called");
-    Buffer = L"C:\\Windows\\System32";
-    return wcslen(Buffer);
+    if (BufferLength < length + 1)
+        return length + 1;
+    memcpy(Buffer, current_directory, (length + 1) * sizeof(WCHAR));
+    return length;
 }
 
 static DWORD WINAPI NtOpenSymbolicLinkObject(PHANDLE LinkHandle, DWORD DesiredAccess, PVOID ObjectAttributes)
