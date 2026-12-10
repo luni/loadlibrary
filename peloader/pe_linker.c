@@ -410,7 +410,13 @@ int import(void *image, IMAGE_IMPORT_DESCRIPTOR *dirent, char *dll)
         int ret = 0;
         generic_func adr;
 
-        lookup_tbl = RVA2VA(image, dirent->u.OriginalFirstThunk, ULONG_PTR *);
+        /* Some linkers leave OriginalFirstThunk zero; the loader must use
+         * FirstThunk (which initially holds the same thunk data) instead. */
+        lookup_tbl = RVA2VA(image,
+                            dirent->u.OriginalFirstThunk
+                                    ? dirent->u.OriginalFirstThunk
+                                    : dirent->FirstThunk,
+                            ULONG_PTR *);
         address_tbl = RVA2VA(image, dirent->FirstThunk, ULONG_PTR *);
 
         for (i = 0; lookup_tbl[i]; i++) {
@@ -548,6 +554,14 @@ static int fixup_reloc(void *image, IMAGE_NT_HEADERS *nt_hdr)
         if (base_reloc_data_dir->Size == 0)
                 return 0;
 
+        /* The relocation directory itself must lie inside the image, all
+         * rvas below are validated against the in-memory size. */
+        if ((uint64_t)base_reloc_data_dir->VirtualAddress +
+            base_reloc_data_dir->Size > opt_hdr->SizeOfImage) {
+                ERROR("relocation directory outside image");
+                return -EINVAL;
+        }
+
         fixup_block = RVA2VA(image, base_reloc_data_dir->VirtualAddress,
                              IMAGE_BASE_RELOCATION *);
         DBGLINKER("fixup_block=%p, image=%p", fixup_block, image);
@@ -570,41 +584,52 @@ static int fixup_reloc(void *image, IMAGE_NT_HEADERS *nt_hdr)
                 size = (fixup_block->SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(WORD);
 
                 for (i = 0; i < size; i++) {
+                        uint64_t target;
+                        size_t width;
+
                         fixup = fixup_block->TypeOffset[i];
                         offset = fixup & 0xfff;
+
                         switch ((fixup >> 12) & 0x0f) {
                         case IMAGE_REL_BASED_ABSOLUTE:
+                                continue;
+                        case IMAGE_REL_BASED_HIGHLOW:
+                                width = sizeof(uint32_t);
                                 break;
-
-                        case IMAGE_REL_BASED_HIGHLOW: {
-                                uint32_t addr;
-                                uint32_t *loc =
-                                        RVA2VA(image,
-                                               fixup_block->VirtualAddress +
-                                               offset, uint32_t *);
-                                addr = RVA2VA(image, (*loc - base), uint32_t);
-                                *loc = addr;
-                        }
+                        case IMAGE_REL_BASED_DIR64:
+                                width = sizeof(uint64_t);
                                 break;
-
-                        case IMAGE_REL_BASED_DIR64: {
-                                uint64_t addr;
-                                uint64_t *loc =
-                                        RVA2VA(image,
-                                               fixup_block->VirtualAddress +
-                                               offset, uint64_t *);
-                                addr = RVA2VA(image, (*loc - base), uint64_t);
-                                DBGLINKER("relocation: *%p (Val:%llX)= %llx",
-                                          loc, *loc, addr);
-                                *loc = addr;
-                        }
-                                break;
-
                         default:
                                 ERROR("unknown fixup: %08X",
                                       (fixup >> 12) & 0x0f);
                                 return -EOPNOTSUPP;
-                                break;
+                        }
+
+                        /* The write target must lie inside the image; an
+                         * out-of-range rva is a corrupt or malicious input
+                         * and would otherwise write into unrelated host
+                         * memory. */
+                        target = (uint64_t)fixup_block->VirtualAddress + offset;
+                        if (target + width > opt_hdr->SizeOfImage) {
+                                ERROR("relocation target outside image: %llx",
+                                      (unsigned long long)target);
+                                return -EINVAL;
+                        }
+
+                        if (width == sizeof(uint32_t)) {
+                                uint32_t addr;
+                                uint32_t *loc =
+                                        RVA2VA(image, target, uint32_t *);
+                                addr = RVA2VA(image, (*loc - base), uint32_t);
+                                *loc = addr;
+                        } else {
+                                uint64_t addr;
+                                uint64_t *loc =
+                                        RVA2VA(image, target, uint64_t *);
+                                addr = RVA2VA(image, (*loc - base), uint64_t);
+                                DBGLINKER("relocation: *%p (Val:%llX)= %llx",
+                                          loc, *loc, addr);
+                                *loc = addr;
                         }
                 }
 
