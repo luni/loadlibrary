@@ -612,6 +612,20 @@ static int WINAPI GetLocaleInfoEx(LPCWSTR lpLocaleName, DWORD lcType,
     return GetLocaleInfoW(EN_US_LCID, lcType, lpLCData, cchData);
 }
 
+static int WINAPI GetUserDefaultLocaleName(PWCHAR lpLocaleName,
+                                           int cchLocaleName)
+{
+    char language[3], country[3], storage[32];
+    int result;
+
+    locale_parts(language, country);
+    snprintf(storage, sizeof storage, "%s-%s", language, country);
+    if (cchLocaleName == 0)
+        return (int)strlen(storage) + 1;
+    result = copy_ascii_wide(storage, lpLocaleName, cchLocaleName);
+    return result ? result + 1 : 0;
+}
+
 static BOOL WINAPI AreFileApisANSI(VOID)
 {
     return TRUE;
@@ -641,4 +655,5 @@ DECLARE_CRT_EXPORT("CompareStringA", CompareStringA);
 DECLARE_CRT_EXPORT("CompareStringEx", CompareStringEx);
 DECLARE_CRT_EXPORT("CompareStringOrdinal", CompareStringOrdinal);
 DECLARE_CRT_EXPORT("LocaleNameToLCID", LocaleNameToLCID);
+DECLARE_CRT_EXPORT("GetUserDefaultLocaleName", GetUserDefaultLocaleName);
 DECLARE_CRT_EXPORT("AreFileApisANSI", AreFileApisANSI);

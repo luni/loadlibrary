@@ -1058,6 +1058,62 @@ _Static_assert(offsetof(RAISE_SAVED_REGISTERS, Rsp) == 0x40, "invalid saved stac
 _Static_assert(offsetof(RAISE_SAVED_REGISTERS, Xmm) == 0x50, "invalid saved XMM offset");
 _Static_assert(sizeof(RAISE_SAVED_REGISTERS) == 0xf0, "invalid saved register size");
 
+_Static_assert(offsetof(CONTEXT, ContextFlags) == 0x30, "invalid context flags offset");
+_Static_assert(offsetof(CONTEXT, EFlags) == 0x44, "invalid context eflags offset");
+_Static_assert(offsetof(CONTEXT, Rax) == 0x78, "invalid context rax offset");
+_Static_assert(offsetof(CONTEXT, Rsp) == 0x98, "invalid context rsp offset");
+_Static_assert(offsetof(CONTEXT, Rip) == 0xf8, "invalid context rip offset");
+
+STATIC WINAPI VOID __attribute__((naked, noinline)) RtlCaptureContext(PCONTEXT ContextRecord) {
+    __asm__ volatile(
+        "pushfq\n\t"
+        "movl $0x10000f, 0x30(%rcx)\n\t"
+        "stmxcsr 0x34(%rcx)\n\t"
+        "movw %cs, 0x38(%rcx)\n\t"
+        "movw %ds, 0x3a(%rcx)\n\t"
+        "movw %es, 0x3c(%rcx)\n\t"
+        "movw %fs, 0x3e(%rcx)\n\t"
+        "movw %gs, 0x40(%rcx)\n\t"
+        "movw %ss, 0x42(%rcx)\n\t"
+        "movq %rax, 0x78(%rcx)\n\t"
+        "popq %rax\n\t"
+        "movl %eax, 0x44(%rcx)\n\t"
+        "movq %rcx, 0x80(%rcx)\n\t"
+        "movq %rdx, 0x88(%rcx)\n\t"
+        "movq %rbx, 0x90(%rcx)\n\t"
+        "leaq 8(%rsp), %rax\n\t"
+        "movq %rax, 0x98(%rcx)\n\t"
+        "movq %rbp, 0xa0(%rcx)\n\t"
+        "movq %rsi, 0xa8(%rcx)\n\t"
+        "movq %rdi, 0xb0(%rcx)\n\t"
+        "movq %r8, 0xb8(%rcx)\n\t"
+        "movq %r9, 0xc0(%rcx)\n\t"
+        "movq %r10, 0xc8(%rcx)\n\t"
+        "movq %r11, 0xd0(%rcx)\n\t"
+        "movq %r12, 0xd8(%rcx)\n\t"
+        "movq %r13, 0xe0(%rcx)\n\t"
+        "movq %r14, 0xe8(%rcx)\n\t"
+        "movq %r15, 0xf0(%rcx)\n\t"
+        "movq (%rsp), %rax\n\t"
+        "movq %rax, 0xf8(%rcx)\n\t"
+        "fxsave 0x100(%rcx)\n\t"
+        "ret\n\t");
+}
+
+STATIC WINAPI WORD RtlCaptureStackBackTrace(DWORD FramesToSkip,
+                                             DWORD FramesToCapture,
+                                             PVOID *BackTrace,
+                                             PDWORD BackTraceHash) {
+    DebugLog("%u, %u, %p, %p", FramesToSkip, FramesToCapture, BackTrace,
+             BackTraceHash);
+    (void)FramesToSkip;
+    (void)FramesToCapture;
+    (void)BackTrace;
+    if (BackTraceHash)
+        *BackTraceHash = 0;
+    return 0;
+}
+
 /* Capture the Windows nonvolatile registers before the compiler's prologue
  * can reuse them. The fifth argument points to the aligned stack snapshot. */
 STATIC WINAPI PVOID __attribute__((naked, noinline, section("RaiseExceptionSection")))
@@ -1208,6 +1264,10 @@ RaiseExceptionImpl(DWORD dwExceptionCode, DWORD dwExceptionFlags, DWORD nNumberO
 }
 
 DECLARE_CRT_EXPORT("RaiseException", RaiseException);
+DECLARE_CRT_EXPORT("RtlCaptureContext", RtlCaptureContext);
+DECLARE_CRT_EXPORT("RtlCaptureStackBackTrace", RtlCaptureStackBackTrace);
+DECLARE_CRT_EXPORT("RtlLookupFunctionEntry", RtlLookupFunctionEntry);
+DECLARE_CRT_EXPORT("RtlVirtualUnwind", RtlVirtualUnwind);
 DECLARE_CRT_EXPORT("RtlUnwind", RtlUnwind);
 DECLARE_CRT_EXPORT("RtlUnwindEx", RtlUnwindEx);
 DECLARE_CRT_EXPORT("RtlPcToFileHeader", RtlPcToFileHeader);

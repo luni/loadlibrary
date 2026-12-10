@@ -12,9 +12,13 @@
 #include "winexports.h"
 #include "util.h"
 
-/* A 32-bit Windows CRITICAL_SECTION is 24 bytes. glibc's i386
- * pthread_mutex_t happens to fit exactly into that storage. */
-_Static_assert(sizeof(pthread_mutex_t) <= 24,
+#ifdef __x86_64__
+#define WIN32_CRITICAL_SECTION_SIZE 40
+#else
+#define WIN32_CRITICAL_SECTION_SIZE 24
+#endif
+
+_Static_assert(sizeof(pthread_mutex_t) <= WIN32_CRITICAL_SECTION_SIZE,
                "pthread_mutex_t does not fit into a Win32 critical section");
 
 static void initialize_cs(PVOID lpCriticalSection)

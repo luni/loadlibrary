@@ -30,6 +30,7 @@
 #include <limits.h>
 #include <errno.h>
 #include <string.h>
+#include <strings.h>
 #include <search.h>
 #include <stdlib.h>
 #include <assert.h>
@@ -197,6 +198,17 @@ static int get_native_export(const char *name, void *result)
         return -1;
 }
 
+static const char *map_api_set_dll(const char *dll)
+{
+        static const char crt_prefix[] = "api-ms-win-crt-";
+
+        if (!dll)
+                return dll;
+        if (strncasecmp(dll, crt_prefix, strlen(crt_prefix)) == 0)
+                return "ucrtbase.dll";
+        return dll;
+}
+
 static int get_pe_export(const char *dll, const char *name, void *result,
                          unsigned depth);
 
@@ -238,12 +250,13 @@ static int get_pe_export(const char *dll, const char *name, void *result,
                          unsigned depth)
 {
         size_t i;
+        const char *module = map_api_set_dll(dll);
 
         // Prefer exports from the named module. Windows import resolution is
         // module-qualified, unlike the original single-image loader.
-        if (dll) {
+        if (module) {
                 for (i = 0; i < num_pe_exports; i++) {
-                        if (dll_names_equal(pe_exports[i].dll, dll) &&
+                        if (dll_names_equal(pe_exports[i].dll, module) &&
                             strcmp(pe_exports[i].name, name) == 0)
                                 return resolve_pe_export(&pe_exports[i], result, depth);
                 }
@@ -313,9 +326,15 @@ int check_nt_hdr(IMAGE_NT_HEADERS *nt_hdr)
         }
 
         /* Validate the image for the current architecture. */
-        if (nt_hdr->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 &&
-        nt_hdr->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64) {
-                ERROR(" (PE signature %04X not supported)", nt_hdr->FileHeader.Machine);
+#ifdef __x86_64__
+        if (nt_hdr->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+            opt_hdr->Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+#else
+        if (nt_hdr->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
+            opt_hdr->Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) {
+#endif
+                ERROR("PE machine %04X optional-header magic %04X is not supported by this loader",
+                      nt_hdr->FileHeader.Machine, opt_hdr->Magic);
                 return -EINVAL;
         }
 
@@ -525,9 +544,18 @@ static int fixup_reloc(void *image, IMAGE_NT_HEADERS *nt_hdr)
         DBGLINKER("fixup_block info: %x %d",
                   fixup_block->VirtualAddress, fixup_block->SizeOfBlock);
 
-        while (fixup_block->SizeOfBlock) {
+        ULONG_PTR remaining = base_reloc_data_dir->Size;
+        while (remaining >= sizeof(IMAGE_BASE_RELOCATION) &&
+               fixup_block->SizeOfBlock) {
                 int i;
                 WORD fixup, offset;
+
+                if (fixup_block->SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION) ||
+                    fixup_block->SizeOfBlock > remaining) {
+                        ERROR("invalid relocation block size: %u",
+                              fixup_block->SizeOfBlock);
+                        return -EINVAL;
+                }
 
                 size = (fixup_block->SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / sizeof(WORD);
 
@@ -570,6 +598,7 @@ static int fixup_reloc(void *image, IMAGE_NT_HEADERS *nt_hdr)
                         }
                 }
 
+                remaining -= fixup_block->SizeOfBlock;
                 fixup_block = (IMAGE_BASE_RELOCATION *)
                         ((void *)fixup_block + fixup_block->SizeOfBlock);
         };

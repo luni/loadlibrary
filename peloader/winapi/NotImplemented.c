@@ -17,10 +17,6 @@
  * needs to be implemented
  */
 
-STATIC PVOID WINAPI CompareStringEx() {
-    DebugLog("Not implemented.");
-    exit(1);
-}
 
 STATIC PVOID WINAPI EnumSystemLocalesEx() {
     DebugLog("Not implemented.");
@@ -102,10 +98,6 @@ STATIC PVOID WINAPI GetThreadInformation() {
     exit(1);
 }
 
-STATIC PVOID WINAPI GetUserDefaultLocaleName() {
-    DebugLog("Not implemented.");
-    exit(1);
-}
 
 STATIC PVOID WINAPI InitializeProcThreadAttributeList() {
     DebugLog("Not implemented.");
@@ -212,7 +204,6 @@ STATIC PVOID WINAPI GetTempPath2W() {
     exit(1);
 }
 
-DECLARE_CRT_EXPORT("CompareStringEx", CompareStringEx);
 DECLARE_CRT_EXPORT("GetTempPath2W", GetTempPath2W);
 DECLARE_CRT_EXPORT("EnumSystemLocalesEx", EnumSystemLocalesEx);
 
@@ -220,7 +211,6 @@ DECLARE_CRT_EXPORT("GetDateFormatEx", GetDateFormatEx);
 
 DECLARE_CRT_EXPORT("GetTimeFormatEx", GetTimeFormatEx);
 
-DECLARE_CRT_EXPORT("GetUserDefaultLocaleName", GetUserDefaultLocaleName);
 
 DECLARE_CRT_EXPORT("IsValidLocaleName", IsValidLocaleName);
 
