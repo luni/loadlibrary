@@ -663,10 +663,23 @@ static void threadstate_cleanup(void *opaque)
     win32_threadstate_detach();
 }
 
+#if defined(__i386__)
+static void initialize_windows_thread_fpu(void)
+{
+    unsigned short control = 0x027f;
+
+    __asm__ volatile("fldcw %0" :: "m"(control));
+}
+#endif
+
 static void *thread_trampoline(void *opaque)
 {
     struct win32_thread *thread = opaque;
     DWORD exit_code = 0;
+
+#if defined(__i386__)
+    initialize_windows_thread_fpu();
+#endif
 
     pthread_detach(pthread_self());
     current_thread_object = thread;
