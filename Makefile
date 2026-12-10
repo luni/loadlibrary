@@ -17,11 +17,19 @@ else
 $(error Supported BUILD_MODE values: release or debug)
 endif
 
+ARCH_FLAGS ?= -march=native
+
+ifneq ($(wildcard /usr/include/i386-linux-gnu/asm/unistd.h),)
+X86_KERNEL_CPPFLAGS := -idirafter /usr/include/i386-linux-gnu
+else ifneq ($(wildcard /usr/include/x86_64-linux-gnu/asm/unistd.h),)
+X86_KERNEL_CPPFLAGS := -idirafter /usr/include/x86_64-linux-gnu
+endif
+
 CPPFLAGS += -D_GNU_SOURCE $(MODE_CPPFLAGS) -I. -Iinclude -Iintercept/include -Ilog -Ipeloader
-CFLAGS += -march=native -ggdb3 -std=gnu99 -fshort-wchar -fno-omit-frame-pointer \
-          -Wno-multichar -mstackrealign -maccumulate-outgoing-args
+CFLAGS += $(ARCH_FLAGS) -ggdb3 -std=gnu99 -fshort-wchar -fno-omit-frame-pointer \
+          -Wno-multichar -mstackrealign -maccumulate-outgoing-args -pthread
 LDFLAGS += -Wl,--dynamic-list=exports.lst
-LDLIBS += -lm -ldl
+LDLIBS += -lm -ldl -pthread
 
 LOADER_SOURCES := $(wildcard peloader/*.c) $(filter-out peloader/winapi/Exception_x86.c peloader/winapi/Exception_x64.c,$(wildcard peloader/winapi/*.c))
 LOADER_x86 := $(patsubst %.c,$(BUILD_DIR)/x86/%.o,$(LOADER_SOURCES) peloader/winapi/Exception_x86.c)
@@ -51,7 +59,7 @@ peloader_x64: $(BUILD_DIR)/x64/libpeloader.a
 
 $(BUILD_DIR)/x86/%.o: %.c
 	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -m32 $(MODE_OPT) -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(X86_KERNEL_CPPFLAGS) $(CFLAGS) -m32 $(MODE_OPT) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR)/x64/%.o: %.c
 	@mkdir -p $(@D)

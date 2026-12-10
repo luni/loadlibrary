@@ -1,0 +1,103 @@
+name: CI/CD
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ARCH_FLAGS: -mtune=generic
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            gcc-multilib
+
+      - name: Build release binaries
+        run: make -j"$(nproc)" all
+
+      - name: Run release tests
+        run: make -j"$(nproc)" check
+
+      - name: Build debug binaries
+        run: make -j"$(nproc)" debug
+
+      - name: Run debug tests
+        run: make -j"$(nproc)" BUILD_DIR=build/debug BUILD_MODE=debug check
+
+      - name: Package artifacts
+        run: |
+          install -d artifacts/release/x86 artifacts/release/x64
+          cp build/x86/mpclient artifacts/release/x86/mpclient
+          cp build/x64/mpclient_x64 artifacts/release/x64/mpclient_x64
+          cp README.md LICENSE artifacts/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: loadlibrary-linux
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: build-test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: loadlibrary-linux
+          path: artifacts
+
+      - name: Create release archive
+        run: |
+          chmod +x artifacts/release/x86/mpclient artifacts/release/x64/mpclient_x64
+          tar -C artifacts -czf loadlibrary-linux.tar.gz .
+          sha256sum loadlibrary-linux.tar.gz > loadlibrary-linux.tar.gz.sha256
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" loadlibrary-linux.tar.gz loadlibrary-linux.tar.gz.sha256 --clobber
+          else
+            gh release create "$TAG_NAME" loadlibrary-linux.tar.gz loadlibrary-linux.tar.gz.sha256 \
+              --verify-tag \
+              --title "$TAG_NAME" \
+              --notes "Automated Linux build of the x86 and x64 loadlibrary clients."
+          fi
