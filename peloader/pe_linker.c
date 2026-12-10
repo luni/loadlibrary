@@ -47,11 +47,14 @@ struct pe_exports {
         char *dll;
         char *name;
         generic_func addr;
+        bool forwarder;
 };
 
 static struct pe_exports *pe_exports;
-static int num_pe_exports;
-static struct pe_image linked_image;
+static size_t num_pe_exports;
+static size_t num_pe_exports_allocated;
+static struct pe_image *linked_images;
+static unsigned short num_linked_images;
 static bool image_is_linked;
 PKUSER_SHARED_DATA SharedUserData;
 
@@ -131,10 +134,36 @@ void * get_export_address(const char *name)
     return NULL;
 }
 
-int get_export(const char *name, void *result)
+static int dll_names_equal(const char *a, const char *b)
+{
+        char base_a[128], base_b[128];
+        const char *dot;
+        size_t len;
+
+        if (!a || !b)
+                return 0;
+
+        dot = strrchr(a, '.');
+        len = dot ? (size_t)(dot - a) : strlen(a);
+        if (len >= sizeof(base_a))
+                len = sizeof(base_a) - 1;
+        memcpy(base_a, a, len);
+        base_a[len] = '\0';
+
+        dot = strrchr(b, '.');
+        len = dot ? (size_t)(dot - b) : strlen(b);
+        if (len >= sizeof(base_b))
+                len = sizeof(base_b) - 1;
+        memcpy(base_b, b, len);
+        base_b[len] = '\0';
+
+        return strcasecmp(base_a, base_b) == 0;
+}
+
+static int get_native_export(const char *name, void *result)
 {
         ENTRY key = { (char *)(name) }, *item;
-        int i, j;
+        int i;
         void **func = result;
 
         if (crtexports.size) {
@@ -159,14 +188,87 @@ int get_export(const char *name, void *result)
                 }
         }
 
-        // Search PE exports
-        for (i = 0; i < num_pe_exports; i++)
-                if (strcmp(pe_exports[i].name, name) == 0) {
-                        *func = pe_exports[i].addr;
-                        return 0;
+        return -1;
+}
+
+static int get_pe_export(const char *dll, const char *name, void *result,
+                         unsigned depth);
+
+static int resolve_pe_export(struct pe_exports *export, void *result,
+                             unsigned depth)
+{
+        void **func = result;
+
+        if (!export->forwarder) {
+                *func = export->addr;
+                return 0;
+        }
+
+        if (depth > 8)
+                return -1;
+
+        // Forwarded exports are strings of the form DLL.Symbol (occasionally
+        // DLL.#ordinal) stored inside the export directory.
+        char *forwarder = (char *) export->addr;
+        char *dot = strrchr(forwarder, '.');
+        if (!dot)
+                return -1;
+
+        char dllname[128];
+        size_t dlllen = (size_t)(dot - forwarder);
+        if (dlllen >= sizeof(dllname))
+                return -1;
+        memcpy(dllname, forwarder, dlllen);
+        dllname[dlllen] = '\0';
+
+        const char *symbol = dot + 1;
+        if (*symbol == '#')
+                return -1;
+
+        return get_pe_export(dllname, symbol, result, depth + 1);
+}
+
+static int get_pe_export(const char *dll, const char *name, void *result,
+                         unsigned depth)
+{
+        size_t i;
+
+        // Prefer exports from the named module. Windows import resolution is
+        // module-qualified, unlike the original single-image loader.
+        if (dll) {
+                for (i = 0; i < num_pe_exports; i++) {
+                        if (dll_names_equal(pe_exports[i].dll, dll) &&
+                            strcmp(pe_exports[i].name, name) == 0)
+                                return resolve_pe_export(&pe_exports[i], result, depth);
                 }
+        }
+
+        // Native WinAPI compatibility exports act as the system DLLs.
+        if (dll && get_native_export(name, result) == 0)
+                return 0;
+
+        // Fall back to a global name lookup. This is mostly useful for
+        // forwarders and for a few Apple support libraries whose file names
+        // differ only in case or versioning.
+        for (i = 0; i < num_pe_exports; i++) {
+                if (strcmp(pe_exports[i].name, name) == 0)
+                        return resolve_pe_export(&pe_exports[i], result, depth);
+        }
+
+        if (!dll)
+                return get_native_export(name, result);
 
         return -1;
+}
+
+int get_export_ex(const char *dll, const char *name, void *result)
+{
+        return get_pe_export(dll, name, result, 0);
+}
+
+int get_export(const char *name, void *result)
+{
+        return get_pe_export(NULL, name, result, 0);
 }
 
 static void *get_dll_init(char *name)
@@ -285,8 +387,8 @@ int import(void *image, IMAGE_IMPORT_DESCRIPTOR *dirent, char *dll)
                 else {
                         symname = RVA2VA(image, ((lookup_tbl[i] & ~IMAGE_ORDINAL_FLAG) + 2), char *);
                 }
-                if (get_export(symname, &adr) < 0) {
-                        ERROR("unknown symbol: %s:%s", dll, symname);
+                if (get_export_ex(dll, symname, &adr) < 0) {
+                        fprintf(stderr, "peloader: unresolved import: %s!%s\n", dll, symname);
                         address_tbl[i] = (ULONG_PTR) unknown_symbol_stub;
                         continue;
                 } else {
@@ -326,16 +428,30 @@ int read_exports(struct pe_image *pe)
         ordinal_table = (uint16_t *)(pe->image +
                                       export_dir_table->AddressOfNameOrdinals);
 
-        pe_exports = calloc(export_dir_table->NumberOfNames, sizeof(struct pe_exports));
-        num_pe_exports = 0;
+        if (num_pe_exports + export_dir_table->NumberOfNames >
+            num_pe_exports_allocated) {
+                size_t newcount = num_pe_exports_allocated
+                                ? num_pe_exports_allocated * 2 : 1024;
+                while (newcount < num_pe_exports +
+                                 export_dir_table->NumberOfNames)
+                        newcount *= 2;
+                struct pe_exports *newexports =
+                        realloc(pe_exports,
+                                newcount * sizeof(struct pe_exports));
+                if (!newexports)
+                        return -ENOMEM;
+                pe_exports = newexports;
+                num_pe_exports_allocated = newcount;
+        }
 
         for (i = 0; i < export_dir_table->NumberOfNames; i++) {
                 uint32_t address = ((uint32_t *) (pe->image + export_dir_table->AddressOfFunctions))[*ordinal_table];
+                bool forwarder = false;
 
-                if (export_data_dir->VirtualAddress <= address ||
-                    address >= (export_data_dir->VirtualAddress +
-                                           export_data_dir->Size)) {
-                        //DBGLINKER("forwarder rva");
+                if (export_data_dir->VirtualAddress <= address &&
+                    address < (export_data_dir->VirtualAddress +
+                               export_data_dir->Size)) {
+                        forwarder = true;
                 }
 
                 //DBGLINKER("export symbol: %s, at %p",
@@ -345,6 +461,7 @@ int read_exports(struct pe_image *pe)
                 pe_exports[num_pe_exports].dll = pe->name;
                 pe_exports[num_pe_exports].name = pe->image + *name_table;
                 pe_exports[num_pe_exports].addr = pe->image + address;
+                pe_exports[num_pe_exports].forwarder = forwarder;
 
                 num_pe_exports++;
                 name_table++;
@@ -365,6 +482,9 @@ int fixup_imports(void *image, IMAGE_NT_HEADERS *nt_hdr)
         opt_hdr = &nt_hdr->OptionalHeader;
         import_data_dir =
                 &opt_hdr->DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (import_data_dir->VirtualAddress == 0 || import_data_dir->Size == 0)
+                return 0;
+
         dirent = RVA2VA(image, import_data_dir->VirtualAddress,
                         IMAGE_IMPORT_DESCRIPTOR *);
 
@@ -532,15 +652,57 @@ static int fix_pe_image(struct pe_image *pe)
         return 0;
 }
 
+const struct pe_image *pe_find_image_by_name(const char *name)
+{
+        unsigned short i;
+        const char *base;
+
+        if (!image_is_linked || !name)
+                return NULL;
+
+        base = strrchr(name, '\\');
+        if (!base)
+                base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+
+        for (i = 0; i < num_linked_images; i++) {
+                if (dll_names_equal(linked_images[i].name, base))
+                        return &linked_images[i];
+        }
+
+        return NULL;
+}
+
+const struct pe_image *pe_find_image_by_base(const void *base)
+{
+        unsigned short i;
+
+        if (!image_is_linked || !base)
+                return NULL;
+
+        for (i = 0; i < num_linked_images; i++) {
+                if (linked_images[i].image == base)
+                        return &linked_images[i];
+        }
+
+        return NULL;
+}
+
 const struct pe_image *pe_find_image_by_address(const void *address)
 {
         uintptr_t pc = (uintptr_t) address;
-        uintptr_t base = (uintptr_t) linked_image.image;
+        unsigned short i;
 
-        if (!image_is_linked || pc < base || pc - base >= linked_image.size)
+        if (!image_is_linked)
                 return NULL;
 
-        return &linked_image;
+        for (i = 0; i < num_linked_images; i++) {
+                uintptr_t base = (uintptr_t) linked_images[i].image;
+                if (pc >= base && pc - base < linked_images[i].size)
+                        return &linked_images[i];
+        }
+
+        return NULL;
 }
 
 int link_pe_images(struct pe_image *pe_image, unsigned short n)
@@ -548,8 +710,7 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
         int i;
         struct pe_image *pe;
 
-        /* The loader's exports, TLS and exception state describe one image. */
-        if (!pe_image || n != 1)
+        if (!pe_image || n == 0)
                 return -EINVAL;
         if (image_is_linked)
                 return -EBUSY;
@@ -596,9 +757,10 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
                         TRACE1("fixup imports failed");
                         return -EINVAL;
                 }
-                pe->entry =
-                        RVA2VA(pe->image,
-                               pe->opt_hdr->AddressOfEntryPoint, void *);
+                pe->entry = pe->opt_hdr->AddressOfEntryPoint
+                        ? RVA2VA(pe->image,
+                                 pe->opt_hdr->AddressOfEntryPoint, void *)
+                        : NULL;
                 //TRACE1("entry is at %p, rva at %08X", pe->entry,
                 //       pe->opt_hdr->AddressOfEntryPoint);
 
@@ -623,7 +785,11 @@ int link_pe_images(struct pe_image *pe_image, unsigned short n)
                 }
         }
 
-        linked_image = pe_image[0];
+        linked_images = calloc(n, sizeof(struct pe_image));
+        if (!linked_images)
+                return -ENOMEM;
+        memcpy(linked_images, pe_image, n * sizeof(struct pe_image));
+        num_linked_images = n;
         image_is_linked = true;
         return 0;
 }
@@ -698,18 +864,13 @@ error:
 // Unmap and unlink a dll
 bool pe_unload_library(struct pe_image pe)
 {
-    const struct pe_image *mapped = image_is_linked ? &linked_image : &pe;
+    const struct pe_image *mapped = &pe;
 
-    if (image_is_linked && pe.image != linked_image.image)
+    if (image_is_linked)
         return false;
 
     if (munmap(mapped->image, mapped->size) != 0)
         return false;
-
-    if (image_is_linked) {
-        image_is_linked = false;
-        memset(&linked_image, 0, sizeof linked_image);
-    }
 
     // Search PE exports
     free(pe_exports);
@@ -721,6 +882,7 @@ bool pe_unload_library(struct pe_image pe)
 
 bool setup_nt_threadinfo(PEXCEPTION_HANDLER ExceptionHandler)
 {
+    static bool segment_installed;
     static EXCEPTION_FRAME ExceptionFrame;
     // RTL_USER_PROCESS_PARAMETERS, the CRT reads flags from it. An empty one
     // is fine, but it must exist.
@@ -758,20 +920,23 @@ bool setup_nt_threadinfo(PEXCEPTION_HANDLER ExceptionHandler)
         ThreadEnvironment.Tib.ExceptionList = &ExceptionFrame;
     }
 
+    if (!segment_installed) {
 #ifdef __x86_64__
-    long set_tib_syscall_result = syscall(__NR_arch_prctl, ARCH_SET_GS, &ThreadEnvironment);
+        long set_tib_syscall_result = syscall(__NR_arch_prctl, ARCH_SET_GS, &ThreadEnvironment);
 #else
-    long set_tib_syscall_result = syscall(__NR_set_thread_area, &pebdescriptor);
+        long set_tib_syscall_result = syscall(__NR_set_thread_area, &pebdescriptor);
 #endif
-    if (set_tib_syscall_result != 0) {
-        int error = errno;
-        l_error("Failed to set the thread area. Error: %u", error);
-        return false;
-    }
+        if (set_tib_syscall_result != 0) {
+            int error = errno;
+            l_error("Failed to set the thread area. Error: %u", error);
+            return false;
+        }
 #ifndef __x86_64__
-    // Install descriptor
-    asm("mov %[segment], %%fs" :: [segment] "r"(pebdescriptor.entry_number*8+3));
+        // Install descriptor
+        asm("mov %[segment], %%fs" :: [segment] "r"(pebdescriptor.entry_number*8+3));
 #endif
+        segment_installed = true;
+    }
 
     return true;
 }

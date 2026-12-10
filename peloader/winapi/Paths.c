@@ -14,14 +14,33 @@
 #include "util.h"
 #include "winstrings.h"
 
-static const uint16_t kTempPath[] = L".\\FAKETEMP\\";
+static const char kTempPathA[] = ".\\FAKETEMP\\";
+static const WCHAR kTempPathW[] = L".\\FAKETEMP\\";
+
+DWORD WINAPI GetTempPathA(DWORD nBufferLength, LPSTR lpBuffer) {
+    size_t length = strlen(kTempPathA);
+
+    DebugLog("%u, %p", nBufferLength, lpBuffer);
+    if (!lpBuffer)
+        return 0;
+    if (nBufferLength < length + 1)
+        return length + 1;
+
+    memcpy(lpBuffer, kTempPathA, length + 1);
+    return length;
+}
 
 DWORD WINAPI GetTempPathW(DWORD nBufferLength, PVOID lpBuffer) {
+    size_t length = CountWideChars(kTempPathW);
+
     DebugLog("%u, %p", nBufferLength, lpBuffer);
+    if (!lpBuffer)
+        return 0;
+    if (nBufferLength < length + 1)
+        return length + 1;
 
-    memcpy(lpBuffer, kTempPath, sizeof(kTempPath));
-
-    return sizeof(kTempPath) - 2;
+    memcpy(lpBuffer, kTempPathW, (length + 1) * sizeof(WCHAR));
+    return length;
 }
 
 DWORD WINAPI GetLogicalDrives(void) {
@@ -60,6 +79,8 @@ DWORD WINAPI GetLongPathNameW(LPCWSTR lpszShortPath,
 
     return CountWideChars(lpszShortPath);
 }
+
+DECLARE_CRT_EXPORT("GetTempPathA", GetTempPathA);
 
 DECLARE_CRT_EXPORT("GetTempPathW", GetTempPathW);
 

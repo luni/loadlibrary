@@ -17,6 +17,7 @@
 #define _WINNT_TYPES_H_
 
 #include <string.h>
+#include <stddef.h>
 
 #include "winapi_abi.h"
 

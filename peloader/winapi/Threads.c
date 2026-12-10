@@ -187,8 +187,6 @@ static WINAPI BOOL GetExitCodeThread(
     return 1;
 }
 
-DECLARE_CRT_EXPORT("GetExitCodeThread", GetExitCodeThread);
-DECLARE_CRT_EXPORT("CreateThread", CreateThread);
 
 DECLARE_CRT_EXPORT("CreateThreadPoolWait", CreateThreadPoolWait);
 

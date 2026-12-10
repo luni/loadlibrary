@@ -17,6 +17,7 @@
 #include "winexports.h"
 #include "util.h"
 #include "winstrings.h"
+#include "win32objects.h"
 
 typedef struct _WIN32_FILE_ATTRIBUTE_DATA {
     DWORD dwFileAttributes;
@@ -207,16 +208,21 @@ SetFilePointerEx(HANDLE hFile, uint64_t liDistanceToMove, uint64_t *lpNewFilePoi
 
 static BOOL WINAPI CloseHandle(HANDLE hObject) {
     DebugLog("%p", hObject);
-    if (hObject != (HANDLE) 'EVNT'
-     && hObject != (HANDLE) 0x41414141
-     && hObject != INVALID_HANDLE_VALUE
-     && hObject != (HANDLE) 'SEMA'
-     && hObject != (HANDLE) 'HEAP'
-     && hObject != (HANDLE) 'PROC'
-     && hObject != (HANDLE) 'THRD'
-     && hObject != (HANDLE) 'MUTX'
-     && hObject != (HANDLE) 'TIMR')
-        fclose(hObject);
+    if (hObject == (HANDLE) 'EVNT'
+     || hObject == (HANDLE) 0x41414141
+     || hObject == INVALID_HANDLE_VALUE
+     || hObject == (HANDLE) 'SEMA'
+     || hObject == (HANDLE) 'HEAP'
+     || hObject == (HANDLE) 'PROC'
+     || hObject == (HANDLE) 'THRD'
+     || hObject == (HANDLE) 'MUTX'
+     || hObject == (HANDLE) 'TIMR')
+        return TRUE;
+
+    if (win32_object_close_handle(hObject))
+        return TRUE;
+
+    fclose(hObject);
     return TRUE;
 }
 
@@ -266,6 +272,58 @@ static HANDLE WINAPI FindFirstFileW(PWCHAR lpFileName, PVOID lpFindFileData) {
     SetLastError(ERROR_FILE_NOT_FOUND);
 
     return INVALID_HANDLE_VALUE;
+}
+
+static HANDLE WINAPI FindFirstFileExW(PWCHAR lpFileName,
+                                      DWORD fInfoLevelId,
+                                      PVOID lpFindFileData,
+                                      DWORD fSearchOp,
+                                      PVOID lpSearchFilter,
+                                      DWORD dwAdditionalFlags) {
+    char *name = CreateAnsiFromWide(lpFileName);
+
+    DebugLog("%p [%s], %p", lpFileName, name, lpFindFileData);
+    (void)fInfoLevelId;
+    (void)fSearchOp;
+    (void)lpSearchFilter;
+    (void)dwAdditionalFlags;
+    free(name);
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return INVALID_HANDLE_VALUE;
+}
+
+static HANDLE WINAPI FindFirstFileExA(LPCSTR lpFileName,
+                                      DWORD fInfoLevelId,
+                                      PVOID lpFindFileData,
+                                      DWORD fSearchOp,
+                                      PVOID lpSearchFilter,
+                                      DWORD dwAdditionalFlags) {
+    DebugLog("%p [%s], %p", lpFileName, lpFileName, lpFindFileData);
+    (void)fInfoLevelId;
+    (void)fSearchOp;
+    (void)lpSearchFilter;
+    (void)dwAdditionalFlags;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return INVALID_HANDLE_VALUE;
+}
+
+static BOOL WINAPI FindNextFileW(HANDLE hFindFile, PVOID lpFindFileData) {
+    (void)hFindFile;
+    (void)lpFindFileData;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
+static BOOL WINAPI FindNextFileA(HANDLE hFindFile, PVOID lpFindFileData) {
+    (void)hFindFile;
+    (void)lpFindFileData;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
+static BOOL WINAPI FindClose(HANDLE hFindFile) {
+    (void)hFindFile;
+    return TRUE;
 }
 
 static DWORD WINAPI GetCurrentDirectoryW(DWORD BufferLength, LPWSTR Buffer) 
@@ -438,6 +496,16 @@ DECLARE_CRT_EXPORT("DeleteFileW", DeleteFileW);
 DECLARE_CRT_EXPORT("GetFileSizeEx", GetFileSizeEx);
 
 DECLARE_CRT_EXPORT("FindFirstFileW", FindFirstFileW);
+
+DECLARE_CRT_EXPORT("FindFirstFileExW", FindFirstFileExW);
+
+DECLARE_CRT_EXPORT("FindFirstFileExA", FindFirstFileExA);
+
+DECLARE_CRT_EXPORT("FindNextFileW", FindNextFileW);
+
+DECLARE_CRT_EXPORT("FindNextFileA", FindNextFileA);
+
+DECLARE_CRT_EXPORT("FindClose", FindClose);
 
 DECLARE_CRT_EXPORT("GetCurrentDirectoryW", GetCurrentDirectoryW);
 

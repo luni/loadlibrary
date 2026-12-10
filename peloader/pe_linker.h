@@ -1117,8 +1117,11 @@ void *get_export_address(const char *name);
 int link_pe_images(struct pe_image *pe_image, unsigned short n);
 /* Returns loader-owned metadata for the linked image containing address. */
 const struct pe_image *pe_find_image_by_address(const void *address);
+const struct pe_image *pe_find_image_by_name(const char *name);
+const struct pe_image *pe_find_image_by_base(const void *base);
 bool pe_unload_library(struct pe_image pe);
 int get_export(const char *name, void *func);
+int get_export_ex(const char *dll, const char *name, void *func);
 int get_data_export(char *name, uint32_t base, void *result);
 bool setup_nt_threadinfo(PEXCEPTION_HANDLER handler);
 bool setup_kuser_shared_data(void);

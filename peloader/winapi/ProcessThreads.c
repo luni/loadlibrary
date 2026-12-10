@@ -40,20 +40,17 @@ static VOID WINAPI CloseThreadpoolTimer(PVOID pti) {
 
 static LONG WINAPI InterlockedDecrement(PULONG Addend) {
     DebugLog("%p", Addend);
-    return --*Addend;
+    return __sync_sub_and_fetch((volatile LONG *)Addend, 1);
 }
 
 static LONG WINAPI InterlockedIncrement(PULONG Addend) {
     DebugLog("%p", Addend);
-    return ++*Addend;
+    return __sync_add_and_fetch((volatile LONG *)Addend, 1);
 }
 
 static LONG WINAPI InterlockedCompareExchange(PULONG Destination, LONG Exchange, LONG Comparand) {
     DebugLog("%p", Destination);
-    if (*Destination == Comparand) {
-        *Destination = Exchange;
-    }
-    return *Destination;
+    return __sync_val_compare_and_swap((volatile LONG *)Destination, Comparand, Exchange);
 }
 
 static HANDLE WINAPI
@@ -387,13 +384,6 @@ DECLARE_CRT_EXPORT("CreateTimerQueueTimer", CreateTimerQueueTimer);
 
 DECLARE_CRT_EXPORT("RegisterWaitForSingleObject", RegisterWaitForSingleObject);
 
-DECLARE_CRT_EXPORT("WaitForSingleObject", WaitForSingleObject);
-DECLARE_CRT_EXPORT("WaitForSingleObjectEx", WaitForSingleObjectEx);
-DECLARE_CRT_EXPORT("CreateThread", CreateThread);
-DECLARE_CRT_EXPORT("ResumeThread", ResumeThread);
-DECLARE_CRT_EXPORT("ExitThread", ExitThread);
-DECLARE_CRT_EXPORT("FreeLibraryAndExitThread", FreeLibraryAndExitThread);
-DECLARE_CRT_EXPORT("GetExitCodeThread", GetExitCodeThread);
 DECLARE_CRT_EXPORT("GetCurrentProcess", GetCurrentProcess);
 
 DECLARE_CRT_EXPORT("LsaNtStatusToWinError", LsaNtStatusToWinError);
@@ -406,7 +396,6 @@ DECLARE_CRT_EXPORT("InterlockedIncrement", InterlockedIncrement);
 
 DECLARE_CRT_EXPORT("InterlockedCompareExchange", InterlockedCompareExchange);
 
-DECLARE_CRT_EXPORT("CreateSemaphoreW", CreateSemaphoreW);
 
 DECLARE_CRT_EXPORT("AcquireSRWLockExclusive", AcquireSRWLockExclusive);
 
