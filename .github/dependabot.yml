@@ -1,0 +1,21 @@
+# Dependabot dependency updates.
+# https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+
+version: 2
+updates:
+  # Actions used by .github/workflows/ci-cd.yml (checkout, artifact upload/download).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+
+  # The x64 hooking engine dependencies are git submodules. CI verifies that
+  # the updated revisions still build and pass the test suite before merge.
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: weekly
