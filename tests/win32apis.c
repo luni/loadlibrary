@@ -46,6 +46,8 @@ typedef BOOL (WINAPI *flsfree_t)(DWORD);
 typedef DWORD (WINAPI *getlongpatha_t)(LPCSTR, LPSTR, DWORD);
 typedef DWORD (WINAPI *getlongpathw_t)(LPCWSTR, PWCHAR, DWORD);
 typedef DWORD (WINAPI *getenvvar_t)(PWCHAR, PVOID, DWORD);
+typedef DWORD (WINAPI *tlsalloc_t)(void);
+typedef BOOL (WINAPI *tlsfree_t)(DWORD);
 
 /* Files.o references this for its CloseHandle export, which this test never
  * exercises. */
@@ -459,6 +461,42 @@ static void test_environment_variable(void)
     CHECK(result == 0);
 }
 
+static void test_tls_recycling(void)
+{
+    tlsalloc_t TlsAlloc = lookup("TlsAlloc");
+    tlsfree_t TlsFree = lookup("TlsFree");
+    DWORD first[4];
+    DWORD reused;
+    int i;
+
+    CHECK(TlsAlloc && TlsFree);
+    if (!TlsAlloc || !TlsFree)
+        return;
+
+    /* Allocate a few indexes, free one in the middle, and the next
+     * allocation must hand it out again: indexes are recycled through the
+     * PEB bitmap. Freeing an index twice or freeing one that was never
+     * allocated must fail. */
+    for (i = 0; i < 4; i++) {
+        first[i] = TlsAlloc();
+        CHECK(first[i] != 0xffffffffu);
+    }
+    if (first[3] == 0xffffffffu)
+        return;
+
+    CHECK(TlsFree(first[1]) == TRUE);
+    CHECK(TlsFree(first[1]) == FALSE);
+
+    reused = TlsAlloc();
+    CHECK(reused == first[1]);
+
+    CHECK(TlsFree(first[0]) == TRUE);
+    CHECK(TlsFree(reused) == TRUE);
+    CHECK(TlsFree(first[2]) == TRUE);
+    CHECK(TlsFree(first[3]) == TRUE);
+    CHECK(TlsFree(first[3]) == FALSE);
+}
+
 int main(void)
 {
     /* The locale implementation derives its strings from the environment,
@@ -476,6 +514,7 @@ int main(void)
     test_flsfree_invalid_index();
     test_long_path_names();
     test_environment_variable();
+    test_tls_recycling();
 
     if (fails) {
         printf("win32 api checks failed: %d\n", fails);
