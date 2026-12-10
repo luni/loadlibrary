@@ -4,7 +4,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <pthread.h>
-#include <semaphore.h>
 
 #include "winnt_types.h"
 
@@ -21,6 +20,7 @@ struct win32_object {
     uint32_t magic;
     uint32_t type;
     volatile LONG refs;
+    struct win32_object *registry_next;
 };
 
 struct win32_event {
@@ -33,7 +33,9 @@ struct win32_event {
 
 struct win32_semaphore {
     struct win32_object object;
-    sem_t semaphore;
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    LONG count;
     LONG maximum;
 };
 

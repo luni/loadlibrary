@@ -26,6 +26,7 @@ struct win32_srwlock_impl {
 };
 
 struct win32_condition_variable_impl {
+    pthread_mutex_t mutex;
     pthread_cond_t cond;
 };
 
@@ -167,6 +168,7 @@ void *win32_condition_variable_get(PVOID storage)
     if (!variable) {
         variable = calloc(1, sizeof *variable);
         if (variable) {
+            pthread_mutex_init(&variable->mutex, NULL);
             pthread_cond_init(&variable->cond, NULL);
             *slot = variable;
         }
@@ -184,16 +186,22 @@ void win32_condition_variable_wake(PVOID storage)
 {
     struct win32_condition_variable_impl *variable =
         win32_condition_variable_get(storage);
-    if (variable)
+    if (variable) {
+        pthread_mutex_lock(&variable->mutex);
         pthread_cond_signal(&variable->cond);
+        pthread_mutex_unlock(&variable->mutex);
+    }
 }
 
 void win32_condition_variable_wake_all(PVOID storage)
 {
     struct win32_condition_variable_impl *variable =
         win32_condition_variable_get(storage);
-    if (variable)
+    if (variable) {
+        pthread_mutex_lock(&variable->mutex);
         pthread_cond_broadcast(&variable->cond);
+        pthread_mutex_unlock(&variable->mutex);
+    }
 }
 
 static void make_wait_deadline(struct timespec *deadline, DWORD milliseconds)
@@ -222,6 +230,12 @@ BOOL win32_condition_variable_sleep_srw(PVOID condition_storage,
     if (!variable || !lock)
         return FALSE;
 
+    /* The wait uses the mutex of the condition variable itself, and the wake
+     * operations hold the same mutex while signaling. Once the sleeper holds
+     * it here, a wake cannot slip into the window between releasing the SRW
+     * lock state and registering as a waiter, so no wakeup is lost. */
+    pthread_mutex_lock(&variable->mutex);
+
     pthread_mutex_lock(&lock->mutex);
     if (shared) {
         if (lock->readers)
@@ -235,14 +249,19 @@ BOOL win32_condition_variable_sleep_srw(PVOID condition_storage,
         else
             pthread_cond_broadcast(&lock->readers_cond);
     }
+    pthread_mutex_unlock(&lock->mutex);
 
     if (milliseconds == INFINITE) {
-        pthread_cond_wait(&variable->cond, &lock->mutex);
+        pthread_cond_wait(&variable->cond, &variable->mutex);
     } else {
         make_wait_deadline(&deadline, milliseconds);
-        rc = pthread_cond_timedwait(&variable->cond, &lock->mutex, &deadline);
+        rc = pthread_cond_timedwait(&variable->cond, &variable->mutex, &deadline);
     }
+    pthread_mutex_unlock(&variable->mutex);
 
+    /* Reacquire the SRW lock in the original mode before returning, even on
+     * timeout, as required by SleepConditionVariableSRW. */
+    pthread_mutex_lock(&lock->mutex);
     if (shared) {
         while (lock->writer || lock->waiting_writers)
             pthread_cond_wait(&lock->readers_cond, &lock->mutex);

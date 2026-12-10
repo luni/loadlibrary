@@ -20,17 +20,46 @@
 static DWORD next_thread_id = 1000;
 static __thread struct win32_thread *current_thread_object;
 
+/* Handles are raw pointers to the object structures, so dereferencing one
+ * to check whether it is valid can crash. All live objects are kept in a
+ * registry instead; membership proves the handle is valid without touching
+ * the memory it points to. Lookups take a temporary reference under the
+ * registry lock, which also keeps the object alive while another thread
+ * closes the handle concurrently. */
+static pthread_mutex_t registry_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct win32_object *registry_head;
+
 void win32_object_init(struct win32_object *object, uint32_t type)
 {
     object->magic = WIN32_OBJECT_MAGIC;
     object->type = type;
     object->refs = 1;
+
+    pthread_mutex_lock(&registry_mutex);
+    object->registry_next = registry_head;
+    registry_head = object;
+    pthread_mutex_unlock(&registry_mutex);
 }
 
 void win32_object_ref(struct win32_object *object)
 {
     if (object)
         __sync_add_and_fetch(&object->refs, 1);
+}
+
+/* Caller must hold registry_mutex. */
+static void registry_remove(struct win32_object *object)
+{
+    struct win32_object **link = &registry_head;
+
+    while (*link) {
+        if (*link == object) {
+            *link = object->registry_next;
+            object->registry_next = NULL;
+            return;
+        }
+        link = &(*link)->registry_next;
+    }
 }
 
 static void win32_object_destroy(struct win32_object *object)
@@ -44,7 +73,8 @@ static void win32_object_destroy(struct win32_object *object)
     }
     case WIN32_OBJECT_SEMAPHORE: {
         struct win32_semaphore *semaphore = (struct win32_semaphore *)object;
-        sem_destroy(&semaphore->semaphore);
+        pthread_mutex_destroy(&semaphore->mutex);
+        pthread_cond_destroy(&semaphore->cond);
         break;
     }
     case WIN32_OBJECT_MUTEX: {
@@ -59,6 +89,11 @@ static void win32_object_destroy(struct win32_object *object)
         break;
     }
     }
+
+    pthread_mutex_lock(&registry_mutex);
+    registry_remove(object);
+    pthread_mutex_unlock(&registry_mutex);
+
     object->magic = 0;
     free(object);
 }
@@ -71,20 +106,45 @@ void win32_object_unref(struct win32_object *object)
         win32_object_destroy(object);
 }
 
-static struct win32_object *win32_object_from_handle(HANDLE handle)
+/* Look up a handle in the registry and take a temporary reference. The
+ * caller must win32_object_unref() the object when done. Returns NULL for
+ * invalid or closed handles, without ever dereferencing them. */
+static struct win32_object *win32_object_acquire(HANDLE handle)
 {
+    struct win32_object *object;
+
     if (!handle || handle == (HANDLE)-1 || (uintptr_t)handle < 0x10000)
         return NULL;
 
-    struct win32_object *object = (struct win32_object *)handle;
-    if (object->magic != WIN32_OBJECT_MAGIC)
-        return NULL;
+    pthread_mutex_lock(&registry_mutex);
+    for (object = registry_head; object; object = object->registry_next) {
+        if ((HANDLE)object == handle) {
+            __sync_add_and_fetch(&object->refs, 1);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&registry_mutex);
     return object;
 }
 
 BOOL win32_object_close_handle(HANDLE handle)
 {
-    struct win32_object *object = win32_object_from_handle(handle);
+    struct win32_object *object;
+
+    if (!handle || handle == (HANDLE)-1 || (uintptr_t)handle < 0x10000)
+        return FALSE;
+
+    pthread_mutex_lock(&registry_mutex);
+    for (object = registry_head; object; object = object->registry_next) {
+        if ((HANDLE)object == handle)
+            break;
+    }
+    /* Removing the handle from the registry before dropping the reference
+     * keeps a concurrent lookup from resurrecting a nearly dead object. */
+    if (object)
+        registry_remove(object);
+    pthread_mutex_unlock(&registry_mutex);
+
     if (!object)
         return FALSE;
     win32_object_unref(object);
@@ -106,21 +166,20 @@ HANDLE win32_create_event(BOOL manual_reset, BOOL initial_state)
 
 HANDLE win32_create_semaphore(LONG initial_count, LONG maximum_count)
 {
-    struct win32_semaphore *semaphore = calloc(1, sizeof *semaphore);
+    struct win32_semaphore *semaphore;
+
+    /* Windows rejects invalid parameters instead of clamping them. */
+    if (maximum_count <= 0 || initial_count < 0 || initial_count > maximum_count)
+        return NULL;
+
+    semaphore = calloc(1, sizeof *semaphore);
     if (!semaphore)
         return NULL;
-    if (maximum_count <= 0)
-        maximum_count = 0x7fffffff;
-    if (initial_count < 0)
-        initial_count = 0;
-    if (initial_count > maximum_count)
-        initial_count = maximum_count;
 
     win32_object_init(&semaphore->object, WIN32_OBJECT_SEMAPHORE);
-    if (sem_init(&semaphore->semaphore, 0, initial_count) != 0) {
-        free(semaphore);
-        return NULL;
-    }
+    pthread_mutex_init(&semaphore->mutex, NULL);
+    pthread_cond_init(&semaphore->cond, NULL);
+    semaphore->count = initial_count;
     semaphore->maximum = maximum_count;
     return (HANDLE)semaphore;
 }
@@ -145,9 +204,11 @@ HANDLE win32_create_mutex(BOOL initial_owner)
 
 BOOL win32_event_set(HANDLE handle)
 {
-    struct win32_event *event = (struct win32_event *)win32_object_from_handle(handle);
-    if (!event || event->object.type != WIN32_OBJECT_EVENT)
+    struct win32_event *event = (struct win32_event *)win32_object_acquire(handle);
+    if (!event || event->object.type != WIN32_OBJECT_EVENT) {
+        win32_object_unref(&event->object);
         return FALSE;
+    }
 
     pthread_mutex_lock(&event->mutex);
     event->signaled = TRUE;
@@ -156,45 +217,67 @@ BOOL win32_event_set(HANDLE handle)
     else
         pthread_cond_signal(&event->cond);
     pthread_mutex_unlock(&event->mutex);
+    win32_object_unref(&event->object);
     return TRUE;
 }
 
 BOOL win32_event_reset(HANDLE handle)
 {
-    struct win32_event *event = (struct win32_event *)win32_object_from_handle(handle);
-    if (!event || event->object.type != WIN32_OBJECT_EVENT)
+    struct win32_event *event = (struct win32_event *)win32_object_acquire(handle);
+    if (!event || event->object.type != WIN32_OBJECT_EVENT) {
+        win32_object_unref(&event->object);
         return FALSE;
+    }
 
     pthread_mutex_lock(&event->mutex);
     event->signaled = FALSE;
     pthread_mutex_unlock(&event->mutex);
+    win32_object_unref(&event->object);
     return TRUE;
 }
 
 BOOL win32_semaphore_release(HANDLE handle, LONG count, LONG *previous)
 {
     struct win32_semaphore *semaphore =
-        (struct win32_semaphore *)win32_object_from_handle(handle);
-    int value = 0;
-    LONG i;
+        (struct win32_semaphore *)win32_object_acquire(handle);
 
-    if (!semaphore || semaphore->object.type != WIN32_OBJECT_SEMAPHORE || count <= 0)
+    if (!semaphore)
         return FALSE;
+    if (semaphore->object.type != WIN32_OBJECT_SEMAPHORE || count <= 0) {
+        win32_object_unref(&semaphore->object);
+        return FALSE;
+    }
 
-    sem_getvalue(&semaphore->semaphore, &value);
+    pthread_mutex_lock(&semaphore->mutex);
+    /* Releasing beyond the maximum count fails without changing the count. */
+    if (count > semaphore->maximum - semaphore->count) {
+        pthread_mutex_unlock(&semaphore->mutex);
+        win32_object_unref(&semaphore->object);
+        return FALSE;
+    }
     if (previous)
-        *previous = value;
-    for (i = 0; i < count; ++i)
-        sem_post(&semaphore->semaphore);
+        *previous = semaphore->count;
+    semaphore->count += count;
+    pthread_cond_broadcast(&semaphore->cond);
+    pthread_mutex_unlock(&semaphore->mutex);
+    win32_object_unref(&semaphore->object);
     return TRUE;
 }
 
 BOOL win32_mutex_release(HANDLE handle)
 {
-    struct win32_mutex *mutex = (struct win32_mutex *)win32_object_from_handle(handle);
-    if (!mutex || mutex->object.type != WIN32_OBJECT_MUTEX)
+    struct win32_mutex *mutex = (struct win32_mutex *)win32_object_acquire(handle);
+    BOOL result;
+
+    if (!mutex)
         return FALSE;
-    return pthread_mutex_unlock(&mutex->mutex) == 0;
+    if (mutex->object.type != WIN32_OBJECT_MUTEX) {
+        win32_object_unref(&mutex->object);
+        return FALSE;
+    }
+    result = pthread_mutex_unlock(&mutex->mutex) == 0;
+    win32_object_unref(&mutex->object);
+    return result;
 }
 
 static void make_deadline(struct timespec *deadline, DWORD milliseconds)
@@ -235,8 +318,17 @@ static int object_trywait(struct win32_object *object)
     switch (object->type) {
     case WIN32_OBJECT_EVENT:
         return event_trywait((struct win32_event *)object);
-    case WIN32_OBJECT_SEMAPHORE:
-        return sem_trywait(&((struct win32_semaphore *)object)->semaphore) == 0;
+    case WIN32_OBJECT_SEMAPHORE: {
+        struct win32_semaphore *semaphore = (struct win32_semaphore *)object;
+        int result = 0;
+        pthread_mutex_lock(&semaphore->mutex);
+        if (semaphore->count > 0) {
+            semaphore->count--;
+            result = 1;
+        }
+        pthread_mutex_unlock(&semaphore->mutex);
+        return result;
+    }
     case WIN32_OBJECT_MUTEX:
         return pthread_mutex_trylock(&((struct win32_mutex *)object)->mutex) == 0;
     case WIN32_OBJECT_THREAD:
@@ -253,12 +345,22 @@ static void object_unwait(struct win32_object *object)
         struct win32_event *event = (struct win32_event *)object;
         pthread_mutex_lock(&event->mutex);
         event->signaled = TRUE;
+        if (event->manual_reset)
+            pthread_cond_broadcast(&event->cond);
+        else
+            pthread_cond_signal(&event->cond);
         pthread_mutex_unlock(&event->mutex);
         break;
     }
-    case WIN32_OBJECT_SEMAPHORE:
-        sem_post(&((struct win32_semaphore *)object)->semaphore);
+    case WIN32_OBJECT_SEMAPHORE: {
+        struct win32_semaphore *semaphore = (struct win32_semaphore *)object;
+        pthread_mutex_lock(&semaphore->mutex);
+        if (semaphore->count < semaphore->maximum)
+            semaphore->count++;
+        pthread_cond_signal(&semaphore->cond);
+        pthread_mutex_unlock(&semaphore->mutex);
         break;
+    }
     case WIN32_OBJECT_MUTEX:
         pthread_mutex_unlock(&((struct win32_mutex *)object)->mutex);
         break;
@@ -317,6 +419,33 @@ static DWORD wait_thread_single(struct win32_thread *thread, DWORD milliseconds)
     return finished ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
 }
 
+static DWORD wait_semaphore_single(struct win32_semaphore *semaphore, DWORD milliseconds)
+{
+    struct timespec deadline;
+    int rc = 0;
+
+    pthread_mutex_lock(&semaphore->mutex);
+    if (milliseconds == INFINITE) {
+        while (!semaphore->count)
+            pthread_cond_wait(&semaphore->cond, &semaphore->mutex);
+    } else {
+        make_deadline(&deadline, milliseconds);
+        while (!semaphore->count) {
+            rc = pthread_cond_timedwait(&semaphore->cond, &semaphore->mutex, &deadline);
+            if (rc == ETIMEDOUT)
+                break;
+        }
+    }
+
+    if (!semaphore->count) {
+        pthread_mutex_unlock(&semaphore->mutex);
+        return WAIT_TIMEOUT;
+    }
+    semaphore->count--;
+    pthread_mutex_unlock(&semaphore->mutex);
+    return WAIT_OBJECT_0;
+}
+
 static DWORD wait_single_object(struct win32_object *object, DWORD milliseconds)
 {
     if (milliseconds == 0)
@@ -325,25 +454,8 @@ static DWORD wait_single_object(struct win32_object *object, DWORD milliseconds)
     switch (object->type) {
     case WIN32_OBJECT_EVENT:
         return wait_event_single((struct win32_event *)object, milliseconds);
-    case WIN32_OBJECT_SEMAPHORE: {
-        struct win32_semaphore *semaphore = (struct win32_semaphore *)object;
-        if (milliseconds == INFINITE) {
-            while (sem_wait(&semaphore->semaphore) != 0) {
-                if (errno != EINTR)
-                    return WAIT_FAILED;
-            }
-            return WAIT_OBJECT_0;
-        }
-        struct timespec deadline;
-        make_deadline(&deadline, milliseconds);
-        while (sem_timedwait(&semaphore->semaphore, &deadline) != 0) {
-            if (errno == ETIMEDOUT)
-                return WAIT_TIMEOUT;
-            if (errno != EINTR)
-                return WAIT_FAILED;
-        }
-        return WAIT_OBJECT_0;
-    }
+    case WIN32_OBJECT_SEMAPHORE:
+        return wait_semaphore_single((struct win32_semaphore *)object, milliseconds);
     case WIN32_OBJECT_MUTEX: {
         struct win32_mutex *mutex = (struct win32_mutex *)object;
         if (milliseconds == INFINITE)
@@ -364,52 +476,121 @@ static DWORD wait_single_object(struct win32_object *object, DWORD milliseconds)
 
 DWORD win32_wait_for_object(HANDLE handle, DWORD milliseconds)
 {
-    struct win32_object *object = win32_object_from_handle(handle);
+    struct win32_object *object = win32_object_acquire(handle);
+    DWORD result;
+
     if (!object)
         return WAIT_FAILED;
-    return wait_single_object(object, milliseconds);
+    result = wait_single_object(object, milliseconds);
+    win32_object_unref(object);
+    return result;
 }
+
+/* Non-destructive signaled-state check used by wait-all operations. Mutexes
+ * cannot be peeked with pthreads, so they are probed and released; this does
+ * not consume or lose any state. */
+static int object_peek(struct win32_object *object)
+{
+    switch (object->type) {
+    case WIN32_OBJECT_EVENT: {
+        struct win32_event *event = (struct win32_event *)object;
+        int result;
+        pthread_mutex_lock(&event->mutex);
+        result = event->signaled;
+        pthread_mutex_unlock(&event->mutex);
+        return result;
+    }
+    case WIN32_OBJECT_SEMAPHORE: {
+        struct win32_semaphore *semaphore = (struct win32_semaphore *)object;
+        int result;
+        pthread_mutex_lock(&semaphore->mutex);
+        result = semaphore->count > 0;
+        pthread_mutex_unlock(&semaphore->mutex);
+        return result;
+    }
+    case WIN32_OBJECT_MUTEX:
+        if (pthread_mutex_trylock(&((struct win32_mutex *)object)->mutex) == 0) {
+            pthread_mutex_unlock(&((struct win32_mutex *)object)->mutex);
+            return 1;
+        }
+        return 0;
+    case WIN32_OBJECT_THREAD:
+        return thread_trywait((struct win32_thread *)object);
+    default:
+        return 0;
+    }
+}
+
+#define WIN32_MAX_WAIT_OBJECTS 64
 
 DWORD win32_wait_for_objects(DWORD count, const HANDLE *handles,
                              BOOL wait_all, DWORD milliseconds)
 {
     struct timespec start, now;
-    BOOL *acquired;
+    struct win32_object *objects[WIN32_MAX_WAIT_OBJECTS];
+    DWORD result;
     DWORD i;
 
-    if (!handles || !count)
+    if (!handles || !count || count > WIN32_MAX_WAIT_OBJECTS)
         return WAIT_FAILED;
-    acquired = calloc(count, sizeof *acquired);
-    if (!acquired)
-        return WAIT_FAILED;
+
+    /* Windows fails the whole operation if any handle is invalid. Acquiring
+     * a reference also keeps every object alive for the whole wait, even if
+     * another thread closes a handle concurrently. */
+    for (i = 0; i < count; ++i) {
+        objects[i] = win32_object_acquire(handles[i]);
+        if (!objects[i]) {
+            while (i)
+                win32_object_unref(objects[--i]);
+            return WAIT_FAILED;
+        }
+    }
 
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (;;) {
-        DWORD acquired_count = 0;
-
-        for (i = 0; i < count; ++i) {
-            struct win32_object *object = win32_object_from_handle(handles[i]);
-            acquired[i] = FALSE;
-            if (!object)
-                continue;
-            if (object_trywait(object)) {
-                acquired[i] = TRUE;
-                acquired_count++;
-                if (!wait_all) {
-                    free(acquired);
-                    return WAIT_OBJECT_0 + i;
+        if (!wait_all) {
+            for (i = 0; i < count; ++i) {
+                if (object_trywait(objects[i])) {
+                    result = WAIT_OBJECT_0 + i;
+                    goto finish;
                 }
+            }
+        } else {
+            /* First check all objects without consuming anything, so no
+             * signal is swallowed while waiting for the remaining objects.
+             * Only when every object appears signaled do a consuming pass. */
+            DWORD signaled = 0;
+
+            for (i = 0; i < count; ++i) {
+                if (object_peek(objects[i]))
+                    signaled++;
+            }
+
+            if (signaled == count) {
+                DWORD acquired_count = 0;
+
+                for (i = 0; i < count; ++i) {
+                    if (!object_trywait(objects[i]))
+                        break;
+                    acquired_count++;
+                }
+
+                if (acquired_count == count) {
+                    result = WAIT_OBJECT_0;
+                    goto finish;
+                }
+
+                /* Another waiter raced us; restore what was consumed. The
+                 * restore paths wake waiters so nothing is lost. */
+                DWORD j;
+                for (j = 0; j < acquired_count; ++j)
+                    object_unwait(objects[j]);
             }
         }
 
-        if (wait_all && acquired_count == count) {
-            free(acquired);
-            return WAIT_OBJECT_0;
-        }
-
-        for (i = 0; i < count; ++i) {
-            if (acquired[i])
-                object_unwait(win32_object_from_handle(handles[i]));
+        if (milliseconds == 0) {
+            result = WAIT_TIMEOUT;
+            goto finish;
         }
 
         if (milliseconds != INFINITE) {
@@ -417,20 +598,26 @@ DWORD win32_wait_for_objects(DWORD count, const HANDLE *handles,
             DWORD elapsed = (DWORD)((now.tv_sec - start.tv_sec) * 1000 +
                                     (now.tv_nsec - start.tv_nsec) / 1000000);
             if (elapsed >= milliseconds) {
-                free(acquired);
-                return WAIT_TIMEOUT;
+                result = WAIT_TIMEOUT;
+                goto finish;
             }
         }
 
         struct timespec pause_time = { 0, 1000000 };
         nanosleep(&pause_time, NULL);
     }
+
+finish:
+    for (i = 0; i < count; ++i)
+        win32_object_unref(objects[i]);
+    return result;
 }
 
 DWORD win32_signal_and_wait(HANDLE signal, HANDLE wait, DWORD milliseconds,
                             BOOL alertable)
 {
-    struct win32_object *object = win32_object_from_handle(signal);
+    struct win32_object *object = win32_object_acquire(signal);
+    BOOL signaled = FALSE;
     (void)alertable;
 
     if (!object)
@@ -438,18 +625,22 @@ DWORD win32_signal_and_wait(HANDLE signal, HANDLE wait, DWORD milliseconds,
 
     switch (object->type) {
     case WIN32_OBJECT_EVENT:
-        win32_event_set(signal);
+        signaled = win32_event_set(signal);
         break;
     case WIN32_OBJECT_SEMAPHORE:
-        win32_semaphore_release(signal, 1, NULL);
+        signaled = win32_semaphore_release(signal, 1, NULL);
         break;
     case WIN32_OBJECT_MUTEX:
-        win32_mutex_release(signal);
+        signaled = win32_mutex_release(signal);
         break;
     default:
-        return WAIT_FAILED;
+        break;
     }
+    win32_object_unref(object);
 
+    if (!signaled)
+        return WAIT_FAILED;
+    /* Note: the signal and the wait are not atomic here, unlike on Windows. */
     return win32_wait_for_object(wait, milliseconds);
 }
 
@@ -524,9 +715,8 @@ HANDLE win32_create_thread(DWORD (WINAPI *start_routine)(PVOID),
     thread->start_gate_open = (creation_flags & CREATE_SUSPENDED) ? FALSE : TRUE;
 
     if (pthread_create(&thread->thread, NULL, thread_trampoline, thread) != 0) {
-        pthread_mutex_destroy(&thread->mutex);
-        pthread_cond_destroy(&thread->cond);
-        free(thread);
+        win32_object_unref(&thread->object);
+        win32_object_unref(&thread->object);
         return NULL;
     }
 
@@ -537,14 +727,19 @@ HANDLE win32_create_thread(DWORD (WINAPI *start_routine)(PVOID),
 
 BOOL win32_thread_resume(HANDLE handle)
 {
-    struct win32_thread *thread = (struct win32_thread *)win32_object_from_handle(handle);
-    if (!thread || thread->object.type != WIN32_OBJECT_THREAD)
+    struct win32_thread *thread = (struct win32_thread *)win32_object_acquire(handle);
+    if (!thread)
         return FALSE;
+    if (thread->object.type != WIN32_OBJECT_THREAD) {
+        win32_object_unref(&thread->object);
+        return FALSE;
+    }
 
     pthread_mutex_lock(&thread->mutex);
     thread->start_gate_open = TRUE;
     pthread_cond_broadcast(&thread->cond);
     pthread_mutex_unlock(&thread->mutex);
+    win32_object_unref(&thread->object);
     return TRUE;
 }
 
@@ -558,13 +753,18 @@ DWORD win32_current_thread_id(void)
 
 BOOL win32_thread_get_exit_code(HANDLE handle, DWORD *exit_code)
 {
-    struct win32_thread *thread = (struct win32_thread *)win32_object_from_handle(handle);
-    if (!thread || thread->object.type != WIN32_OBJECT_THREAD || !exit_code)
+    struct win32_thread *thread = (struct win32_thread *)win32_object_acquire(handle);
+    if (!thread)
         return FALSE;
+    if (thread->object.type != WIN32_OBJECT_THREAD || !exit_code) {
+        win32_object_unref(&thread->object);
+        return FALSE;
+    }
 
     pthread_mutex_lock(&thread->mutex);
     *exit_code = thread->finished ? thread->exit_code : STILL_ACTIVE;
     pthread_mutex_unlock(&thread->mutex);
+    win32_object_unref(&thread->object);
     return TRUE;
 }
 
