@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <ucontext.h>
+#include <errno.h>
 
 #include "winnt_types.h"
 #include "pe_linker.h"
@@ -327,6 +328,42 @@ static BOOL WINAPI CertCloseStore(HANDLE hCertStore, DWORD dwFlags) {
 
 static BOOL WINAPI
 CryptAcquireContextW(PVOID phProv, PWCHAR pszContainer, PWCHAR pszProvider, DWORD dwProvType, DWORD dwFlags) {
+    (void)pszContainer;
+    (void)pszProvider;
+    (void)dwProvType;
+    (void)dwFlags;
+    if (!phProv)
+        return FALSE;
+    *(PVOID *)phProv = (PVOID)'CRYP';
+    return TRUE;
+}
+
+static BOOL WINAPI CryptGenRandom(PVOID hProv, DWORD dwLen, PBYTE pbBuffer) {
+    int fd;
+    DWORD done = 0;
+
+    (void)hProv;
+    if (!pbBuffer && dwLen)
+        return FALSE;
+
+    fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0)
+        return FALSE;
+    while (done < dwLen) {
+        ssize_t result = read(fd, pbBuffer + done, dwLen - done);
+        if (result < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            return FALSE;
+        }
+        if (result == 0) {
+            close(fd);
+            return FALSE;
+        }
+        done += result;
+    }
+    close(fd);
     return TRUE;
 }
 
@@ -454,6 +491,8 @@ DECLARE_CRT_EXPORT("BCryptCloseAlgorithmProvider", BCryptCloseAlgorithmProvider)
 DECLARE_CRT_EXPORT("BCryptGenRandom", BCryptGenRandom);
 
 DECLARE_CRT_EXPORT("CryptAcquireContextW", CryptAcquireContextW);
+
+DECLARE_CRT_EXPORT("CryptGenRandom", CryptGenRandom);
 
 DECLARE_CRT_EXPORT("CryptGetHashParam", CryptGetHashParam);
 

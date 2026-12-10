@@ -53,6 +53,15 @@ STATIC LONG WINAPI RegOpenKeyExW(HANDLE hKey, PVOID lpSubKey, DWORD ulOptions, D
     return Result;
 }
 
+STATIC LONG WINAPI RegOpenKeyExA(HANDLE hKey, LPCSTR lpSubKey, DWORD ulOptions, DWORD samDesired, PHANDLE phkResult) {
+    (void)hKey;
+    (void)lpSubKey;
+    (void)ulOptions;
+    (void)samDesired;
+    (void)phkResult;
+    return 2;
+}
+
 STATIC LONG WINAPI RegCloseKey(HANDLE hKey) {
     DebugLog("%p");
     return 0;
@@ -199,6 +208,26 @@ STATIC NTSTATUS WINAPI NtQueryValueKey(
     return 0;
 }
 
+STATIC LONG WINAPI RegCreateKeyW(HANDLE hKey, PVOID lpSubKey, PHANDLE phkResult) {
+    (void)hKey;
+    (void)lpSubKey;
+    if (!phkResult)
+        return 87;
+    *phkResult = (HANDLE)'REGC';
+    return 0;
+}
+
+STATIC LONG WINAPI RegSetValueExW(HANDLE hKey, PVOID lpValueName, DWORD reserved,
+                                  DWORD dwType, PBYTE lpData, DWORD cbData) {
+    (void)hKey;
+    (void)lpValueName;
+    (void)reserved;
+    (void)dwType;
+    (void)lpData;
+    (void)cbData;
+    return 0;
+}
+
 STATIC LONG WINAPI
 RegCreateKeyExW(HANDLE hKey, PVOID lpSubKey, DWORD Reserved, PVOID lpClass, DWORD dwOptions, PVOID samDesired,
                 PVOID lpSecurityAttributes, PVOID phkResult, PDWORD lpdwDisposition) {
@@ -223,6 +252,22 @@ STATIC NTSTATUS WINAPI RegQueryValueExW(HANDLE hKey,
                                         PDWORD lpcbData)
 {
     DebugLog("%p, %p, %p, %p, %p, %p", hKey, lpValueName, lpReserved, lpType, lpData, lpcbData);
+    return 2;
+}
+
+STATIC NTSTATUS WINAPI RegQueryValueExA(HANDLE hKey,
+                                        LPCSTR lpValueName,
+                                        PDWORD lpReserved,
+                                        PDWORD lpType,
+                                        PBYTE lpData,
+                                        PDWORD lpcbData)
+{
+    (void)hKey;
+    (void)lpValueName;
+    (void)lpReserved;
+    (void)lpType;
+    (void)lpData;
+    (void)lpcbData;
     return 2;
 }
 
@@ -255,6 +300,8 @@ STATIC DWORD WINAPI RegGetValueA(
 
 DECLARE_CRT_EXPORT("RegOpenKeyExW", RegOpenKeyExW);
 
+DECLARE_CRT_EXPORT("RegOpenKeyExA", RegOpenKeyExA);
+
 DECLARE_CRT_EXPORT("RegCloseKey", RegCloseKey);
 
 DECLARE_CRT_EXPORT("RegQueryInfoKeyW", RegQueryInfoKeyW);
@@ -263,7 +310,13 @@ DECLARE_CRT_EXPORT("NtEnumerateValueKey", NtEnumerateValueKey);
 
 DECLARE_CRT_EXPORT("NtQueryValueKey", NtQueryValueKey);
 
+DECLARE_CRT_EXPORT("RegCreateKeyW", RegCreateKeyW);
+
+DECLARE_CRT_EXPORT("RegSetValueExW", RegSetValueExW);
+
 DECLARE_CRT_EXPORT("RegCreateKeyExW", RegCreateKeyExW);
 DECLARE_CRT_EXPORT("RegQueryValueExW", RegQueryValueExW);
+
+DECLARE_CRT_EXPORT("RegQueryValueExA", RegQueryValueExA);
 
 DECLARE_CRT_EXPORT("RegGetValueA", RegGetValueA);

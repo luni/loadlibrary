@@ -11,6 +11,7 @@
 #include "log.h"
 #include "winexports.h"
 #include "util.h"
+#include "winstrings.h"
 
 typedef struct _SYSTEMTIME {
     WORD wYear;
@@ -23,65 +24,201 @@ typedef struct _SYSTEMTIME {
     WORD wMilliseconds;
 } SYSTEMTIME, *PSYSTEMTIME;
 
+typedef struct _TIME_ZONE_INFORMATION {
+    LONG Bias;
+    WCHAR StandardName[32];
+    SYSTEMTIME StandardDate;
+    LONG StandardBias;
+    WCHAR DaylightName[32];
+    SYSTEMTIME DaylightDate;
+    LONG DaylightBias;
+} TIME_ZONE_INFORMATION, *PTIME_ZONE_INFORMATION;
+
 extern void WINAPI SetLastError(DWORD dwErrCode);
+
+#define TIME_ZONE_ID_UNKNOWN 0
+#define TIME_ZONE_ID_STANDARD 1
+#define TIME_ZONE_ID_DAYLIGHT 2
+#define FILETIME_UNIX_EPOCH_DIFFERENCE 116444736000000000ULL
+#define PERFORMANCE_FREQUENCY 10000000LL
+
+static uint64_t filetime_to_uint64(const FILETIME *filetime)
+{
+    return ((uint64_t)filetime->dwHighDateTime << 32) |
+           filetime->dwLowDateTime;
+}
+
+static void uint64_to_filetime(uint64_t value, FILETIME *filetime)
+{
+    filetime->dwLowDateTime = (DWORD)value;
+    filetime->dwHighDateTime = (DWORD)(value >> 32);
+}
+
+static void systemtime_from_tm(const struct tm *tm, WORD milliseconds,
+                               PSYSTEMTIME systemtime)
+{
+    systemtime->wYear = tm->tm_year + 1900;
+    systemtime->wMonth = tm->tm_mon + 1;
+    systemtime->wDayOfWeek = tm->tm_wday;
+    systemtime->wDay = tm->tm_mday;
+    systemtime->wHour = tm->tm_hour;
+    systemtime->wMinute = tm->tm_min;
+    systemtime->wSecond = tm->tm_sec;
+    systemtime->wMilliseconds = milliseconds;
+}
+
+static BOOL tm_from_systemtime(const SYSTEMTIME *systemtime, struct tm *tm)
+{
+    if (!systemtime->wYear || systemtime->wMonth < 1 ||
+        systemtime->wMonth > 12 || systemtime->wDay < 1 ||
+        systemtime->wDay > 31 || systemtime->wHour > 23 ||
+        systemtime->wMinute > 59 || systemtime->wSecond > 60 ||
+        systemtime->wMilliseconds > 999)
+        return FALSE;
+
+    memset(tm, 0, sizeof *tm);
+    tm->tm_year = systemtime->wYear - 1900;
+    tm->tm_mon = systemtime->wMonth - 1;
+    tm->tm_mday = systemtime->wDay;
+    tm->tm_hour = systemtime->wHour;
+    tm->tm_min = systemtime->wMinute;
+    tm->tm_sec = systemtime->wSecond;
+    tm->tm_isdst = -1;
+    return TRUE;
+}
+
+static time_t timegm_from_systemtime(const SYSTEMTIME *systemtime,
+                                     WORD *milliseconds)
+{
+    struct tm tm;
+    time_t result;
+
+    if (!tm_from_systemtime(systemtime, &tm))
+        return (time_t)-1;
+    result = timegm(&tm);
+    if (milliseconds)
+        *milliseconds = systemtime->wMilliseconds;
+    return result;
+}
+
+static long local_utc_offset_seconds(time_t when)
+{
+    struct tm local_tm;
+
+    tzset();
+    if (!localtime_r(&when, &local_tm))
+        return 0;
+    return (long)local_tm.tm_gmtoff;
+}
 
 // These routines are called to check if signing certificates have expired, so
 // should return similar values.
 
 STATIC VOID WINAPI GetSystemTime(PSYSTEMTIME lpSystemTime) {
-    memset(lpSystemTime, 0, sizeof(SYSTEMTIME));
-    return;
+    struct timespec now;
+    struct tm utc_tm;
+    time_t seconds;
+
+    if (!lpSystemTime)
+        return;
+    clock_gettime(CLOCK_REALTIME, &now);
+    seconds = now.tv_sec;
+    if (!gmtime_r(&seconds, &utc_tm)) {
+        memset(lpSystemTime, 0, sizeof *lpSystemTime);
+        return;
+    }
+    systemtime_from_tm(&utc_tm, now.tv_nsec / 1000000, lpSystemTime);
+}
+
+STATIC VOID WINAPI GetLocalTime(PSYSTEMTIME lpSystemTime) {
+    struct timespec now;
+    struct tm local_tm;
+    time_t seconds;
+
+    if (!lpSystemTime)
+        return;
+    clock_gettime(CLOCK_REALTIME, &now);
+    seconds = now.tv_sec;
+    tzset();
+    if (!localtime_r(&seconds, &local_tm)) {
+        memset(lpSystemTime, 0, sizeof *lpSystemTime);
+        return;
+    }
+    systemtime_from_tm(&local_tm, now.tv_nsec / 1000000, lpSystemTime);
 }
 
 STATIC BOOL WINAPI SystemTimeToFileTime(SYSTEMTIME *lpSystemTime, PFILETIME lpFileTime) {
-    memset(lpFileTime, 0, sizeof(FILETIME));
+    WORD milliseconds;
+    time_t seconds;
+    uint64_t ticks;
+
+    if (!lpSystemTime || !lpFileTime)
+        return FALSE;
+    seconds = timegm_from_systemtime(lpSystemTime, &milliseconds);
+    if (seconds == (time_t)-1)
+        return FALSE;
+
+    ticks = (uint64_t)((int64_t)seconds * 10000000LL +
+                       milliseconds * 10000LL +
+                       (int64_t)FILETIME_UNIX_EPOCH_DIFFERENCE);
+    uint64_to_filetime(ticks, lpFileTime);
     return TRUE;
 }
 
+static VOID filetime_now(PFILETIME lpSystemTimeAsFileTime) {
+    struct timespec now;
+    uint64_t ticks;
+
+    clock_gettime(CLOCK_REALTIME, &now);
+    ticks = (uint64_t)((int64_t)now.tv_sec * 10000000LL +
+                       now.tv_nsec / 100 +
+                       (int64_t)FILETIME_UNIX_EPOCH_DIFFERENCE);
+    uint64_to_filetime(ticks, lpSystemTimeAsFileTime);
+}
+
 STATIC VOID WINAPI GetSystemTimePreciseAsFileTime(PFILETIME lpSystemTimeAsFileTime) {
-    memset(lpSystemTimeAsFileTime, 0, sizeof(FILETIME));
-    return;
+    if (lpSystemTimeAsFileTime)
+        filetime_now(lpSystemTimeAsFileTime);
 }
 
 STATIC VOID WINAPI GetSystemTimeAsFileTime(PVOID lpSystemTimeAsFileTime) {
-    memset(lpSystemTimeAsFileTime, 0, sizeof(FILETIME));
-    return;
+    if (lpSystemTimeAsFileTime)
+        filetime_now(lpSystemTimeAsFileTime);
 }
 
 STATIC BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *lpPerformanceCount) {
     struct timespec tm;
-    DebugLog("");
 
     SetLastError(0);
-
+    if (!lpPerformanceCount)
+        return FALSE;
     if (clock_gettime(CLOCK_MONOTONIC_RAW, &tm) != 0)
         return FALSE;
 
-    *lpPerformanceCount = tm.tv_nsec;
-
+    *lpPerformanceCount = tm.tv_sec * PERFORMANCE_FREQUENCY +
+                          tm.tv_nsec / 100;
     return TRUE;
 }
 
 STATIC DWORD WINAPI GetTickCount(VOID) {
-    return 0;
+    struct timespec tm;
+
+    clock_gettime(CLOCK_MONOTONIC, &tm);
+    return (DWORD)(tm.tv_sec * 1000ULL + tm.tv_nsec / 1000000ULL);
 }
 
 STATIC ULONGLONG WINAPI GetTickCount64(VOID) {
-    return 0;
+    struct timespec tm;
+
+    clock_gettime(CLOCK_MONOTONIC, &tm);
+    return tm.tv_sec * 1000ULL + tm.tv_nsec / 1000000ULL;
 }
 
 STATIC BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *lpFrequency) {
-    struct timespec tm;
-
-    DebugLog("");
-
-    if (clock_getres(CLOCK_MONOTONIC_RAW, &tm) != 0)
+    if (!lpFrequency)
         return FALSE;
-
-    *lpFrequency = tm.tv_nsec;
-
+    *lpFrequency = PERFORMANCE_FREQUENCY;
     SetLastError(0);
-
     return TRUE;
 }
 
@@ -94,16 +231,121 @@ GetProcessTimes(HANDLE hProcess, PFILETIME lpCreationTime, PFILETIME lpExitTime,
 }
 
 STATIC BOOL WINAPI DosDateTimeToFileTime(WORD wFatDate, WORD wFatTime, PFILETIME lpFileTime) {
-    DebugLog("");
-    return FALSE;
+    SYSTEMTIME systemtime;
+
+    if (!lpFileTime)
+        return FALSE;
+    memset(&systemtime, 0, sizeof systemtime);
+    systemtime.wYear = ((wFatDate >> 9) & 0x7f) + 1980;
+    systemtime.wMonth = (wFatDate >> 5) & 0x0f;
+    systemtime.wDay = wFatDate & 0x1f;
+    systemtime.wHour = (wFatTime >> 11) & 0x1f;
+    systemtime.wMinute = (wFatTime >> 5) & 0x3f;
+    systemtime.wSecond = (wFatTime & 0x1f) * 2;
+    return SystemTimeToFileTime(&systemtime, lpFileTime);
 }
 
 STATIC BOOL WINAPI FileTimeToSystemTime(PFILETIME lpFileTime, PSYSTEMTIME lpSystemTime) {
-    DebugLog("");
-    return FALSE;
+    uint64_t ticks;
+    uint64_t seconds64;
+    time_t seconds;
+    struct tm utc_tm;
+
+    if (!lpFileTime || !lpSystemTime)
+        return FALSE;
+    ticks = filetime_to_uint64(lpFileTime);
+    if (ticks < FILETIME_UNIX_EPOCH_DIFFERENCE)
+        return FALSE;
+    ticks -= FILETIME_UNIX_EPOCH_DIFFERENCE;
+    seconds64 = ticks / 10000000ULL;
+    seconds = (time_t)seconds64;
+    if ((uint64_t)seconds != seconds64 || !gmtime_r(&seconds, &utc_tm))
+        return FALSE;
+
+    systemtime_from_tm(&utc_tm, (ticks % 10000000ULL) / 10000ULL,
+                       lpSystemTime);
+    return TRUE;
+}
+
+STATIC LONG WINAPI CompareFileTime(PFILETIME lpFileTime1, PFILETIME lpFileTime2) {
+    uint64_t first = filetime_to_uint64(lpFileTime1);
+    uint64_t second = filetime_to_uint64(lpFileTime2);
+
+    if (first < second)
+        return -1;
+    if (first > second)
+        return 1;
+    return 0;
+}
+
+STATIC DWORD WINAPI GetTimeZoneInformation(PTIME_ZONE_INFORMATION lpTimeZoneInformation) {
+    time_t now;
+    long offset;
+
+    if (!lpTimeZoneInformation)
+        return (DWORD)-1;
+    memset(lpTimeZoneInformation, 0, sizeof *lpTimeZoneInformation);
+    now = time(NULL);
+    offset = local_utc_offset_seconds(now);
+    lpTimeZoneInformation->Bias = (LONG)(-offset / 60);
+    return TIME_ZONE_ID_UNKNOWN;
+}
+
+STATIC BOOL WINAPI SystemTimeToTzSpecificLocalTime(PVOID lpTimeZoneInformation,
+                                                   PSYSTEMTIME lpUniversalTime,
+                                                   PSYSTEMTIME lpLocalTime) {
+    time_t utc_seconds;
+    struct tm local_tm;
+
+    (void)lpTimeZoneInformation;
+    if (!lpUniversalTime || !lpLocalTime)
+        return FALSE;
+    utc_seconds = timegm_from_systemtime(lpUniversalTime, NULL);
+    if (utc_seconds == (time_t)-1)
+        return FALSE;
+    tzset();
+    if (!localtime_r(&utc_seconds, &local_tm))
+        return FALSE;
+    systemtime_from_tm(&local_tm, lpUniversalTime->wMilliseconds, lpLocalTime);
+    return TRUE;
+}
+
+STATIC BOOL WINAPI FileTimeToLocalFileTime(PFILETIME lpFileTime, PFILETIME lpLocalFileTime) {
+    uint64_t ticks;
+    time_t utc_seconds;
+    long offset;
+
+    if (!lpFileTime || !lpLocalFileTime)
+        return FALSE;
+    ticks = filetime_to_uint64(lpFileTime);
+    utc_seconds = (time_t)((ticks - FILETIME_UNIX_EPOCH_DIFFERENCE) / 10000000ULL);
+    offset = local_utc_offset_seconds(utc_seconds);
+    uint64_to_filetime(ticks + (uint64_t)((int64_t)offset * 10000000LL),
+                       lpLocalFileTime);
+    return TRUE;
+}
+
+STATIC BOOL WINAPI LocalFileTimeToFileTime(PFILETIME lpLocalFileTime, PFILETIME lpFileTime) {
+    uint64_t ticks;
+    time_t local_seconds;
+    time_t utc_guess;
+    long offset;
+
+    if (!lpLocalFileTime || !lpFileTime)
+        return FALSE;
+    ticks = filetime_to_uint64(lpLocalFileTime);
+    local_seconds = (time_t)((ticks - FILETIME_UNIX_EPOCH_DIFFERENCE) / 10000000ULL);
+    utc_guess = local_seconds;
+    offset = local_utc_offset_seconds(utc_guess);
+    offset = local_utc_offset_seconds((time_t)(local_seconds - offset));
+    uint64_to_filetime(ticks - (uint64_t)((int64_t)offset * 10000000LL),
+                       lpFileTime);
+    return TRUE;
 }
 
 DECLARE_CRT_EXPORT("GetSystemTime", GetSystemTime);
+
+DECLARE_CRT_EXPORT("GetLocalTime", GetLocalTime);
 
 DECLARE_CRT_EXPORT("SystemTimeToFileTime", SystemTimeToFileTime);
 
@@ -124,3 +366,13 @@ DECLARE_CRT_EXPORT("GetProcessTimes", GetProcessTimes);
 DECLARE_CRT_EXPORT("DosDateTimeToFileTime", DosDateTimeToFileTime);
 
 DECLARE_CRT_EXPORT("FileTimeToSystemTime", FileTimeToSystemTime);
+
+DECLARE_CRT_EXPORT("CompareFileTime", CompareFileTime);
+
+DECLARE_CRT_EXPORT("GetTimeZoneInformation", GetTimeZoneInformation);
+
+DECLARE_CRT_EXPORT("SystemTimeToTzSpecificLocalTime", SystemTimeToTzSpecificLocalTime);
+
+DECLARE_CRT_EXPORT("FileTimeToLocalFileTime", FileTimeToLocalFileTime);
+
+DECLARE_CRT_EXPORT("LocalFileTimeToFileTime", LocalFileTimeToFileTime);
