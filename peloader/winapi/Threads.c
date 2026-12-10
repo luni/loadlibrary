@@ -14,6 +14,7 @@
 #include "winexports.h"
 #include "util.h"
 #include "winstrings.h"
+#include "SrwLockImpl.h"
 
 static WINAPI PVOID CreateThreadPoolWait(PVOID pwa) {
     DebugLog("");
@@ -41,22 +42,27 @@ static WINAPI void CloseThreadpoolTimer(PVOID pti) {
 
 static WINAPI void InitializeConditionVariable(PVOID ConditionVariable) {
     DebugLog("%p", ConditionVariable);
+    win32_condition_variable_initialize(ConditionVariable);
 }
 
 static WINAPI BOOL SleepConditionVariableCS(PVOID ConditionVariable,
                                             PVOID CriticalSection,
                                             DWORD dwMilliseconds) {
     DebugLog("%p %p %u", ConditionVariable, CriticalSection, dwMilliseconds);
-    return TRUE;
+    return win32_condition_variable_sleep_cs(ConditionVariable,
+                                             CriticalSection,
+                                             dwMilliseconds);
 }
 
 static WINAPI void WakeAllConditionVariable(PVOID ConditionVariable) {
     DebugLog("%p", ConditionVariable);
+    win32_condition_variable_wake_all(ConditionVariable);
 }
 
 static WINAPI void WakeConditionVariable(PVOID ConditionVariable)
 {
     DebugLog("%p", ConditionVariable);
+    win32_condition_variable_wake(ConditionVariable);
 }
 
 #define INFINITE        0xFFFFFFFF
@@ -71,14 +77,8 @@ static WINAPI BOOL SleepConditionVariableSRW(PVOID ConditionVariable,
 {
     DebugLog("%p %p %u %#x", ConditionVariable, SRWLock, dwMilliseconds, Flags);
 
-    // There are no other threads that could wake us, so a timed wait times
-    // out immediately and an infinite wait is a spurious wakeup.
-    if (dwMilliseconds != INFINITE) {
-        SetLastError(ERROR_TIMEOUT);
-        return FALSE;
-    }
-
-    return TRUE;
+    return win32_condition_variable_sleep_srw(ConditionVariable, SRWLock,
+                                              dwMilliseconds, Flags);
 }
 
 

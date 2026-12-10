@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <unistd.h>
 #include <setjmp.h>
+#include <pthread.h>
 
 #include "winnt_types.h"
 #include "pe_linker.h"
@@ -16,6 +17,7 @@
 #include "winexports.h"
 #include "util.h"
 #include "winstrings.h"
+#include "SrwLockImpl.h"
 
 static PVOID WINAPI CreateThreadpoolTimer(PVOID pfnti, PVOID pv, PVOID pcbe) {
     // DebugLog("%p, %p, %p", pfnti, pv, pcbe);
@@ -24,6 +26,7 @@ static PVOID WINAPI CreateThreadpoolTimer(PVOID pfnti, PVOID pv, PVOID pcbe) {
 
 static VOID WINAPI InitializeSRWLock(PVOID SRWLock) {
     DebugLog("%p", SRWLock);
+    win32_srwlock_initialize(SRWLock);
 }
 
 static VOID WINAPI SetThreadpoolTimer(PVOID pti, PVOID pftDueTime, DWORD msPeriod, DWORD msWindowLength) {
@@ -250,18 +253,22 @@ static BOOL WINAPI RegisterWaitForSingleObject(PHANDLE phNewWaitObject, HANDLE h
 
 static VOID WINAPI AcquireSRWLockExclusive(PVOID SRWLock) {
     DebugLog("%p", SRWLock);
+    win32_srwlock_acquire_exclusive(SRWLock);
 }
 
 static VOID WINAPI AcquireSRWLockShared(PVOID SRWLock) {
     DebugLog("%p", SRWLock);
+    win32_srwlock_acquire_shared(SRWLock);
 }
 
 static VOID WINAPI ReleaseSRWLockExclusive(PVOID SRWLock) {
     DebugLog("%p", SRWLock);
+    win32_srwlock_release_exclusive(SRWLock);
 }
 
 static VOID WINAPI ReleaseSRWLockShared(PVOID SRWLock) {
     DebugLog("%p", SRWLock);
+    win32_srwlock_release_shared(SRWLock);
 }
 
 static HANDLE WINAPI CreateMutexW(PVOID lpMutexAttributes, BOOL bInitialOwner, PWCHAR lpName) {
@@ -325,49 +332,146 @@ static BOOL WINAPI ProcessIdToSessionId(DWORD dwProcessId, DWORD *pSessionId) {
     return FALSE;
 }
 
-/* One-time initialization. Single-threaded here: run the callback once and
- * remember completion in the first pointer-sized word of the INIT_ONCE. */
+#define INIT_ONCE_CHECK_ONLY 1
+#define INIT_ONCE_INIT_FAILED 4
+
+struct win32_init_once {
+    pthread_mutex_t mutex;
+    pthread_cond_t cond;
+    unsigned state;
+    PVOID context;
+};
+
+enum {
+    WIN32_INIT_ONCE_NEW,
+    WIN32_INIT_ONCE_BUSY,
+    WIN32_INIT_ONCE_DONE
+};
+
+static pthread_mutex_t win32_init_once_creation_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static struct win32_init_once *win32_init_once_get(PVOID *storage)
+{
+    volatile PVOID *slot = (volatile PVOID *)storage;
+    struct win32_init_once *once;
+
+    if (!storage)
+        return NULL;
+    once = *(struct win32_init_once * volatile *)slot;
+    if (once)
+        return once;
+
+    pthread_mutex_lock(&win32_init_once_creation_mutex);
+    once = *(struct win32_init_once * volatile *)slot;
+    if (!once) {
+        once = calloc(1, sizeof *once);
+        if (once) {
+            pthread_mutex_init(&once->mutex, NULL);
+            pthread_cond_init(&once->cond, NULL);
+            *slot = once;
+        }
+    }
+    pthread_mutex_unlock(&win32_init_once_creation_mutex);
+    return once;
+}
+
 typedef BOOL (WINAPI *PINIT_ONCE_FN)(PVOID InitOnce, PVOID Parameter, PVOID *Context);
 
 static BOOL WINAPI InitOnceExecuteOnce(PVOID *InitOnce, PINIT_ONCE_FN InitFn, PVOID Parameter, PVOID *Context)
 {
-    DebugLog("%p", InitOnce);
+    struct win32_init_once *once = win32_init_once_get(InitOnce);
+    PVOID local = NULL;
+    BOOL result;
 
-    if (InitOnce && *InitOnce) {
-        if (Context) *Context = *InitOnce;
+    DebugLog("%p", InitOnce);
+    if (!once || !InitFn)
+        return FALSE;
+
+    pthread_mutex_lock(&once->mutex);
+    while (once->state == WIN32_INIT_ONCE_BUSY)
+        pthread_cond_wait(&once->cond, &once->mutex);
+    if (once->state == WIN32_INIT_ONCE_DONE) {
+        if (Context)
+            *Context = once->context;
+        pthread_mutex_unlock(&once->mutex);
         return TRUE;
     }
+    once->state = WIN32_INIT_ONCE_BUSY;
+    pthread_mutex_unlock(&once->mutex);
 
-    PVOID local = NULL;
-    BOOL r = InitFn ? InitFn(InitOnce, Parameter, &local) : TRUE;
-    if (r) {
-        if (InitOnce) *InitOnce = local ? local : (PVOID) 1;
-        if (Context)  *Context  = local;
+    result = InitFn(InitOnce, Parameter, &local);
+
+    pthread_mutex_lock(&once->mutex);
+    if (result) {
+        once->context = local;
+        once->state = WIN32_INIT_ONCE_DONE;
+    } else {
+        once->context = NULL;
+        once->state = WIN32_INIT_ONCE_NEW;
     }
-    return r;
+    pthread_cond_broadcast(&once->cond);
+    pthread_mutex_unlock(&once->mutex);
+
+    if (result && Context)
+        *Context = local;
+    return result;
 }
 
 static BOOL WINAPI InitOnceBeginInitialize(PVOID *InitOnce, DWORD Flags, BOOL *Pending, PVOID *Context)
 {
-    DebugLog("%p, %#x", InitOnce, Flags);
+    struct win32_init_once *once = win32_init_once_get(InitOnce);
 
-    if (InitOnce && *InitOnce) {
-        if (Pending) *Pending = FALSE;
-        if (Context) *Context = *InitOnce;
+    DebugLog("%p, %#x", InitOnce, Flags);
+    if (!once || !Pending)
+        return FALSE;
+
+    pthread_mutex_lock(&once->mutex);
+    while (once->state == WIN32_INIT_ONCE_BUSY) {
+        if (Flags & INIT_ONCE_CHECK_ONLY) {
+            *Pending = FALSE;
+            pthread_mutex_unlock(&once->mutex);
+            return FALSE;
+        }
+        pthread_cond_wait(&once->cond, &once->mutex);
+    }
+
+    if (once->state == WIN32_INIT_ONCE_DONE) {
+        *Pending = FALSE;
+        if (Context)
+            *Context = once->context;
+        pthread_mutex_unlock(&once->mutex);
         return TRUE;
     }
-    if (Flags & 1 /* INIT_ONCE_CHECK_ONLY */) {
-        if (Pending) *Pending = FALSE;
+    if (Flags & INIT_ONCE_CHECK_ONLY) {
+        *Pending = FALSE;
+        pthread_mutex_unlock(&once->mutex);
         return FALSE;
     }
-    if (Pending) *Pending = TRUE;
+
+    once->state = WIN32_INIT_ONCE_BUSY;
+    *Pending = TRUE;
+    pthread_mutex_unlock(&once->mutex);
     return TRUE;
 }
 
 static BOOL WINAPI InitOnceComplete(PVOID *InitOnce, DWORD Flags, PVOID Context)
 {
+    struct win32_init_once *once = win32_init_once_get(InitOnce);
+
     DebugLog("%p, %#x", InitOnce, Flags);
-    if (InitOnce) *InitOnce = Context ? Context : (PVOID) 1;
+    if (!once)
+        return FALSE;
+
+    pthread_mutex_lock(&once->mutex);
+    if (Flags & INIT_ONCE_INIT_FAILED) {
+        once->context = NULL;
+        once->state = WIN32_INIT_ONCE_NEW;
+    } else {
+        once->context = Context;
+        once->state = WIN32_INIT_ONCE_DONE;
+    }
+    pthread_cond_broadcast(&once->cond);
+    pthread_mutex_unlock(&once->mutex);
     return TRUE;
 }
 

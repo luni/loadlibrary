@@ -11,6 +11,7 @@
 #include "log.h"
 #include "winexports.h"
 #include "util.h"
+#include "SrwLockImpl.h"
 
 /* Here goes all the APIs requested by GetProcAddress in order to quickly identify which one is being called and
  * needs to be implemented
@@ -171,9 +172,9 @@ STATIC PVOID WINAPI SetThreadInformation() {
     exit(1);
 }
 
-STATIC PVOID WINAPI TryAcquireSRWLockExclusive() {
-    DebugLog("Not implemented.");
-    exit(1);
+STATIC BOOL WINAPI TryAcquireSRWLockExclusive(PVOID SRWLock) {
+    DebugLog("%p", SRWLock);
+    return win32_srwlock_try_acquire_exclusive(SRWLock);
 }
 
 STATIC PVOID WINAPI UpdateProcThreadAttribute() {
