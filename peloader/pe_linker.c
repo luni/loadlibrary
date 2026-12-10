@@ -61,7 +61,8 @@ static bool image_is_linked;
 PKUSER_SHARED_DATA SharedUserData;
 
 #define DRIVER_NAME "pelinker"
-#define RVA2VA(image, rva, type) (type)(ULONG_PTR)((void *)image + rva)
+#define RVA2VA(image, rva, type) \
+    (type)(ULONG_PTR)((char *)(image) + (ULONG_PTR)(rva))
 
 //#define DBGLINKER(fmt, ...) printf("%s (%s:%d): " fmt "\n",     \
 //                                   DRIVER_NAME, __func__,               \
