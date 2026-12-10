@@ -76,7 +76,7 @@ bool insert_function_redirect(void *function, void *redirect, uint32_t flags)
             // relative and cannot be relocated safely (there are others of
             // course, but these are the most likely).
             if (insn.group == insn_controlflow && flags != HOOK_REPLACE_FUNCTION) {
-                printf("error: refusing to redirect function %p due to early controlflow manipulation (+%u)\n",
+                printf("error: refusing to redirect function %p due to early controlflow manipulation (+%zu)\n",
                        function,
                        redirectsize);
 
@@ -94,7 +94,7 @@ bool insert_function_redirect(void *function, void *redirect, uint32_t flags)
         }
 
         // Invalid instruction, abort.
-        printf("error: %s encountered an invalid instruction @%p+%u, so redirection was aborted\n",
+        printf("error: %s encountered an invalid instruction @%p+%zu, so redirection was aborted\n",
                __func__,
                function,
                redirectsize);
@@ -317,7 +317,7 @@ bool redirect_call_within_function(void *function, void *target, void *redirect)
         }
 
         // Invalid instruction, abort.
-        printf("error: %s encountered an invalid instruction or end of stream @%p+%u, so redirection was aborted\n",
+        printf("error: %s encountered an invalid instruction or end of stream @%p+%zu, so redirection was aborted\n",
                __func__,
                function,
                offset);
@@ -331,7 +331,7 @@ bool redirect_call_within_function(void *function, void *target, void *redirect)
                            - (uintptr_t)(callsite)
                            - (uintptr_t)(sizeof(struct branch));
 
-    printf("info: successfully redirected call to %p at %p+%x with a call to %p\n",
+    printf("info: successfully redirected call to %p at %p+%zx with a call to %p\n",
            target,
            function,
            offset,

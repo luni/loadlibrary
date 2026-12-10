@@ -315,7 +315,7 @@ bool redirect_call_within_function(void *function, void *target, void *redirect)
                     callsite = (struct branch *)(function + offset);
 
                     // Let's move on to patching.
-                    printf("info: found a call at %p, the target is %#x\n", callsite, result_address);
+                    printf("info: found a call at %p, the target is %#llx\n", callsite, (unsigned long long)result_address);
 
                     break;
                 }
@@ -329,7 +329,7 @@ bool redirect_call_within_function(void *function, void *target, void *redirect)
         }
 
         // Invalid instruction, abort.
-        printf("error: %s encountered an invalid instruction or end of stream @%p+%u, so redirection was aborted\n",
+        printf("error: %s encountered an invalid instruction or end of stream @%p+%zu, so redirection was aborted\n",
                __func__,
                function,
                offset);
@@ -343,7 +343,7 @@ bool redirect_call_within_function(void *function, void *target, void *redirect)
                            - (uintptr_t)(callsite)
                            - (uintptr_t)(sizeof(struct branch));
 
-    printf("info: successfully redirected call to %p at %p+%x with a call win_to_nix %p\n",
+    printf("info: successfully redirected call to %p at %p+%zx with a call win_to_nix %p\n",
            target,
            function,
            offset,
