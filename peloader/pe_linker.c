@@ -317,8 +317,8 @@ static int get_pe_export(const char *dll, const char *name, void *result,
         // module-qualified, unlike the original single-image loader.
         if (module) {
                 for (i = 0; i < num_pe_exports; i++) {
-                        if (dll_names_equal(pe_exports[i].dll, module) &&
-                            strcmp(pe_exports[i].name, name) == 0)
+                        if (strcmp(pe_exports[i].name, name) == 0 &&
+                            dll_names_equal(pe_exports[i].dll, module))
                                 return resolve_pe_export(&pe_exports[i], result, depth);
                 }
         }
